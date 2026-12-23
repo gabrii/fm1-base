@@ -684,6 +684,9 @@ static void rs_show(uint32_t pct)
 }
 static int rs_ask(void)                             /* SEL yes, HOME no, playing / 60 s: their own (RS_ASK_*). The hand's buttons only */
 {
+#ifdef FM1B_AUTO_RESTORE
+    return 1;                                       /* local QA restorer builds only (never set in release builds) */
+#endif
     uint32_t t0 = fm1_ms, was = plat_buttons() & ~mirror_in_buttons() & ~remote.btn;
     rs_screen("RESTORE FROM USB?", "SEL yes   HOME no");
     sys_box(0, 156, 240, SYS_S, APP_BACKUP_WHAT, C_GRAY, 1);
