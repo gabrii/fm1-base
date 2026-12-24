@@ -199,6 +199,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   sd_read_ahead = 16         with sd: an app's read stream (plat_sd_read_open) read ahead in SPI1's interrupt, up to this many
                              blocks (FM1B_SD_AHEAD: device/sd_ahead.h; ~544 B of the pool each), so the card streams on
                              while the render holds the main loop up. 0 (the default): read as plat_sd_read_next asks
+  sd_wake = true             without sd: an SD card on the panel's wires (the m-card) put in SPI mode at the start
+                             (FM1B_SD_WAKE: device/sd_wake.c), so the panel's traffic doesn't leave it unreadable for a
+                             firmware installed after this one. With no card, a few ms
   sd_clock_fine = true       with sd: the start's clock search (and the steps down after errors) through every clock SPI1
                              has between 20 and 5 MHz (20 15 12 10 8.57 7.5 6.67 6 5; FM1B_SD_FINE), not 20 15 10 5: a
                              board whose ceiling falls between them runs nearer it; the start tries more steps on it
@@ -1401,6 +1404,37 @@ def write_sizes(img, syms):
     (OUT / "sizes.json").write_text(json.dumps(sizes, indent=1) + "\n")
 
 
+def pack_ble_rf_tables(tables_bytes):
+    """UPKR-pack ble_rf_prog inside generated ble_rf_tables.h (reuses boot_upkr + cv_px at radio start)."""
+    import binascii
+    text = tables_bytes.decode("utf-8")
+    m = re.search(r"static const uint8_t ble_rf_prog\[(\d+)\]\s*=\s*\{([^}]+)\};", text, re.S)
+    if not m:
+        return tables_bytes
+    raw = bytes(int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", m.group(2)))
+    if len(raw) != int(m.group(1)):
+        raise SystemExit(f"build: ble_rf_prog length mismatch ({len(raw)} vs {m.group(1)})")
+    packed = boot_pack.pack_upkr(raw)
+    if len(packed) >= len(raw):
+        return tables_bytes
+    crc = binascii.crc_hqx(raw, 0)
+    rows = [
+        "    " + ", ".join(f"0x{b:02X}" for b in packed[i:i + 24])
+        for i in range(0, len(packed), 24)
+    ]
+    repl = (
+        "#define BLE_RF_PROG_PACKED 1\n"
+        f"#define BLE_RF_PROG_RAW_LEN {len(raw)}u\n"
+        f"#define BLE_RF_PROG_CRC16 0x{crc:04x}u\n"
+        f"static const uint8_t ble_rf_prog_pk[{len(packed)}] = {{\n"
+        + ",\n".join(rows)
+        + "\n};\n"
+        "static uint8_t (*ble_rf_prog_ptr)[BLE_RF_PROG_RAW_LEN];\n"
+        "#define ble_rf_prog (*ble_rf_prog_ptr)"
+    )
+    return (text[:m.start()] + repl + text[m.end():]).encode("utf-8")
+
+
 def wifi_own_flags(host=False):
     """the own Wi-Fi stack's switches and include directories (the host's: its simulated radio, host/wifi_air.c)"""
     if not WIFI_OWN:
@@ -1454,6 +1488,8 @@ def build_app():
             flags.append("-DBLE_DIAG=0")
         GEN.mkdir(parents=True, exist_ok=True)    # the radio's start-up program (fm1_ble_rf.h includes it)
         tables = (BSP / "chip" / "ble_rf_tables_v15.h").read_bytes()   # (Apache-2.0: JieLi's rf_init, from V15)
+        if CONF.get("boot_pack") == "upkr" and CONF.get("ble_rf_pack", True):
+            tables = pack_ble_rf_tables(tables)
         if not (GEN / "ble_rf_tables.h").exists() or (GEN / "ble_rf_tables.h").read_bytes() != tables:
             (GEN / "ble_rf_tables.h").write_bytes(tables)
     elif BLE:
@@ -2162,6 +2198,8 @@ def opt_flags():
         flags.append("-DFM1B_SD_CHECK=2")
     elif CONF.get("sd") and os.environ.get("FM1B_SD_CHECK") == "1":   # (a test build: every block a read stream gives
         flags.append("-DFM1B_SD_CHECK=1")                            # that starts SDCK + its number checked)
+    if CONF.get("sd_wake") and not CONF.get("sd"):   # (sd = true does it itself)
+        flags.append("-DFM1B_SD_WAKE=1")
     if CONF.get("sd") and CONF.get("sd_clock_fine"):
         flags.append("-DFM1B_SD_FINE=1")
     if CONF.get("sd") and CONF.get("sd_sck_hd"):
