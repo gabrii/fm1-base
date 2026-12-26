@@ -277,6 +277,17 @@ int plat_ble_device_fail(uint32_t *code);   /* why the last connection to a devi
                                         * code (the link layer's reason, the ATT error or the SMP reason) */
 uint32_t plat_ble_device_flags(void);  /* PLAT_BLE_DF_* */
 int plat_ble_rpa_resolve(const uint8_t irk[16], const uint8_t addr[6]);   /* 1: addr is a private address made from irk */
+/* A device's own settings service beside its MIDI (app.h APP_BLE_AUX, the own stack's central only; else none of this
+ * does anything): plat_ble_aux_want names its 16-bit service UUID (e.g. M-VAVE's 0xAE40) before connecting; once the
+ * device is READY its services are listed and that one's first writable characteristic is found, and
+ * plat_ble_aux_ready says so; plat_ble_aux_write sends bytes to it (0 sent, -1 not ready or too long, -2/-3 not now:
+ * try again later); its notifications come to app_ble_aux_rx (the radio's interrupt: short). plat_ble_aux_svc lists
+ * the device's services (uuid: 2 or 16 bytes, least significant first) for a tool. */
+void plat_ble_aux_want(uint16_t uuid16);
+int plat_ble_aux_ready(void);
+int plat_ble_aux_write(const uint8_t *d, uint32_t n);
+int plat_ble_aux_svc(int i, uint8_t uuid[16], int *len);
+void app_ble_aux_rx(const uint8_t *d, uint32_t n);
 void app_ble_scan_report(const uint8_t *pdu, uint32_t n, uint32_t rssi);
 void app_ble_device_keys(const struct plat_ble_keys *k);
 /* Bluetooth on or off, as the player asks: off ends every link, stops advertising and scanning (the radio quiet);
@@ -403,6 +414,24 @@ int plat_net_task(void (*fn)(void *), void *arg, const char *name);   /* a task 
  * Everything runs from the main loop, a step a pass (plat_yield too). Main loop only, unless said. */
 #ifndef FM1B_WIFI_OWN
 #define FM1B_WIFI_OWN 0
+#endif
+/* The Wi-Fi remote's way in (fm1.toml wifi_remote = true, device/wifi_remote.c, docs/wifi/REMOTE.md): a device not
+ * paired yet waits a minute. By default the panel's PLAY held 2 s lets it in; an app whose PLAY held is its own
+ * defines APP_WIFI_ADMIT (app.h) and lets it in from its own UI. Main loop only. (Without the option: none waits.)
+ *   int plat_wifi_remote_waiting(void)  1 while a device waits to be let in
+ *   int plat_wifi_remote_admit(void)    let that device in: 1 done, 0 none waiting
+ *   void plat_wifi_remote_show_join(void)  how to join the FM-1's own network (its name and password) on the screen
+ *                                       for 30 s, as PLAY held 2 s with nobody waiting does: only with wifi_ap, while
+ *                                       the FM-1 is the access point, and never over a paired device's screen.
+ *                                       Nothing is shown unless asked (not at power-on) */
+#if FM1B_WIFI_REMOTE
+int plat_wifi_remote_waiting(void);
+int plat_wifi_remote_admit(void);
+void plat_wifi_remote_show_join(void);
+#else
+static inline int plat_wifi_remote_waiting(void) { return 0; }
+static inline int plat_wifi_remote_admit(void) { return 0; }
+static inline void plat_wifi_remote_show_join(void) {}
 #endif
 #define PLAT_WIFI_STORE_SIZE 336u
 enum { WIFI_MODE_OFF, WIFI_MODE_AUTO, WIFI_MODE_MAN, WIFI_MODE_AP, WIFI_MODE_AP_MAN, WIFI_MODE_JANK, WIFI_MODE_JANK_HOST, WIFI_MODE_JANK_AUTO };   /* JANK_AUTO: MODE JANK (wifi/wifi_jank.h: the FM-1s of a GROUP on one channel, no access point), what is stored; WIFI_MODE_JANK asks for it too, and a
@@ -1155,6 +1184,8 @@ int app_stats_quiet(void);
  *   APP_BOOT        void app_boot(void)           once, after the platform is up, before app_ui_init (a radio)
  *   APP_LOOP        void app_loop(void)           every pass of the main loop (a radio's tasks)
  *   APP_YIELD       void app_yield(void)          from plat_yield, inside long work
+ *   APP_BLE_AUX     void app_ble_aux_rx(const uint8_t *d, uint32_t n)   a Bluetooth MIDI device's own settings service
+ *                   (plat_ble_aux_*, above), about 900 B of RAM: its notifications. The radio's interrupt: short
  *   APP_BLE_PEERS   app_ble_scan_report, app_ble_device_keys   the devices one by one (plat_ble_connect_peer, above):
  *                   each advertising report a scan hears, a pairing's keys
  *   APP_OVERLOAD    void app_overload(void)       the render took over 90 % of its time (shed voices)
