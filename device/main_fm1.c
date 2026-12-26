@@ -736,6 +736,17 @@ static int log_frame(const uint8_t *p, uint32_t n)
         *q = 0;
         log_line_send(r);
     }
+    {   /* the battery's reading (its slow average: plat_fm1.c plat_battery has the bars' limits); 0: none yet */
+        char r[24], *q = r;
+        const char *t = "battery raw ";
+        uint32_t v = (uint32_t)batt_raw, d = 1000u;
+        while (*t)
+            *q++ = *t++;
+        for (; d; d /= 10u)
+            *q++ = (char)('0' + v / d % 10u);
+        *q = 0;
+        log_line_send(r);
+    }
     {   /* why this boot: the reset's sources (fm1_sys.h fm1_boot: p3 bit0 power-on, 1 VDDIO low, 2 watchdog, 3 VCM,
          * 4 long press, 5 1.2 V, 6 soft; src bit5 soft) and the watchdog's control */
         static const char H[] = "0123456789ABCDEF";
@@ -1602,7 +1613,6 @@ static void fm1_main(void)
     int32_t knob = 512 * 16;
     uint32_t batt_t = 0;                            /* (the battery's last reading, fm1_ms) */
     int32_t batt_acc = 0;                           /* (batt_filter's sum) */
-    uint32_t supply_t = 0;                          /* (the supply's: plat_battery_charging) */
     uint32_t last_frame = 0;
     int took;                                       /* a SysEx frame taken this pass (not the updater's) */
     int waiting;                                    /* a SysEx frame was waiting at this pass's look */
@@ -1804,14 +1814,6 @@ static void fm1_main(void)
             if (b > 0)
                 batt_raw = batt_filter(&batt_acc, b);
         }
-#ifdef APP_BATTERY_RAW
-        if (fm1_ms - supply_t >= 500u) {            /* the supply: 5 V and the charger (plat_battery_charging) */
-            uint32_t f = irq_save();
-            plat_supply_read();
-            irq_restore(f);
-            supply_t = fm1_ms;
-        }
-#endif
         fm1b_dbg.stage = 2;                         /* (breadcrumbs: where a watchdog reset found the loop) */
         ble_poll();                                 /* Bluetooth's tasks, once started */
 #if FM1B_WIFI

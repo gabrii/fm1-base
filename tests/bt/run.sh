@@ -58,6 +58,7 @@ t ble_central_driver ble_central_driver_test.c -I$T/ble_fake
 t ble_central_driver_nodiag ble_central_driver_test.c -I$T/ble_fake -DBLE_DIAG=0
 t ble_midi ble_midi_test.c
 t bt_coex bt_coex_test.c
+t bt_coex_packed bt_coex_test.c -DCOEX_PACKED   # the start-up program unpacked first (boot_pack = "upkr")
 t bt_inq bt_inq_test.c
 t bt_crypto bt_crypto_test.c
 t bt_ssp bt_ssp_test.c
@@ -69,6 +70,9 @@ t bt_l2cap bt_l2cap_test.c
 t bt_sdps bt_sdps_test.c
 t bt_avrcp bt_avrcp_test.c
 t bt_avdtp bt_avdtp_test.c
+# a device with several audio sinks: bt_acl.c's own AVDTP answers, cut out of it
+sed -n '/^static void ba_av_cmd(/,/^static void ba_chan_open(/p' bt/br/bt_acl.c | sed '$d' > "$OUT/bt_av_in.inc"
+t bt_sinks bt_sinks_test.c -I"$OUT"
 # the frames kept for the app's render jobs (bt_keep.c): their bytes after a flush, two callers
 t bt_keep bt_keep_test.c -O2 -w
 t bt_pace bt_pace_test.c -O2
