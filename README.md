@@ -15,9 +15,9 @@ and `fm1.toml`'s settings to change before 1.0.
 The template (`template/`) runs on an FM-1: screen, keys and their LEDs, sound, MASTER, encoders, settings kept
 across a power cycle, USB-MIDI both ways, the screen reader, and an update started from the template itself. The same
 app runs on the computer in the host simulator and in the browser: try the template's at
-<https://charlesvestal.github.io/fm1-base/emu/>.
+<https://tidelands.github.io/fm1-base/emu/>.
 
-    git clone --recursive https://github.com/charlesvestal/fm1-base
+    git clone --recursive https://github.com/tidelands/fm1-base
 
 To build for the FM-1 you need JieLi's Linux toolchain and three files of the AC79 SDK. `tools/get_toolchain.sh`
 fetches the latest toolchain into `~/.jieli` (the quick way; set `JIELI_TOOLCHAIN` and `AC79_SDK`). Or pin
@@ -352,7 +352,7 @@ the firmware's licence: it asks. Relicensing to MPL-2.0 is needed only to link J
 are). To move a firmware with Claude Code, run this from inside its repository (Node.js's `npx` fetches the skill
 into the project):
 
-    npx degit --force charlesvestal/fm1-base/skill/felucca-to-fm1-base .claude/skills/felucca-to-fm1-base && claude "Move this firmware onto fm1-base with the felucca-to-fm1-base skill"
+    npx degit --force tidelands/fm1-base/skill/felucca-to-fm1-base .claude/skills/felucca-to-fm1-base && claude "Move this firmware onto fm1-base with the felucca-to-fm1-base skill"
 
 Claude starts with the inventory and shows it before changing anything. To have the skill in every project instead,
 fetch it to `~/.claude/skills/felucca-to-fm1-base`. It reads as plain instructions too, without Claude.
