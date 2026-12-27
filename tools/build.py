@@ -443,7 +443,7 @@ own instead, with the tree read-only (tc). The package's three SDK files come fr
 .toolchain/ac79-sdk (the same script).
 
   toolchain = "open"         (or FM1B_TOOLCHAIN=open in the environment; "jieli", the default, over fm1.toml's) the open
-                             pi32v2 LLVM toolchain instead (github.com/jvitkauskas/pi32v2-llvm: clang, ld.lld,
+                             pi32v2 LLVM toolchain instead (github.com/tidelands/pi32v2-llvm: clang, ld.lld,
                              llvm-objcopy, llvm-objdump), run natively, no container: FM1B_OPEN_TC its bin/ (default
                              ~/.pi32v2-llvm/current/bin). JieLi's -mfprev1 is left out (open_tool); llvm-objdump's text
                              is rewritten as JieLi's objdump's for the checks (open_dis). FM1B_OPEN_CFLAGS: more flags for
@@ -577,11 +577,11 @@ def toolchain():
 
 def open_tc():
     """the open toolchain's bin/ (FM1B_TOOLCHAIN=open or fm1.toml toolchain = "open"): pi32v2-llvm's clang, ld.lld and
-    binary tools (github.com/jvitkauskas/pi32v2-llvm), run natively; FM1B_OPEN_TC, else ~/.pi32v2-llvm/current/bin"""
+    binary tools (github.com/tidelands/pi32v2-llvm), run natively; FM1B_OPEN_TC, else ~/.pi32v2-llvm/current/bin"""
     d = Path(os.environ.get("FM1B_OPEN_TC") or Path.home() / ".pi32v2-llvm" / "current" / "bin").expanduser()
     if not (d / "clang").exists() or not (d / "ld.lld").exists():
         raise SystemExit(f"build: the open toolchain is not at {d} (FM1B_OPEN_TC: its bin/, with clang and ld.lld; "
-                         "github.com/jvitkauskas/pi32v2-llvm releases)")
+                         "github.com/tidelands/pi32v2-llvm releases)")
     return d.resolve()
 
 

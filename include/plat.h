@@ -994,7 +994,7 @@ int plat_disk_poll(void);                              /* main loop: serve the c
 uint32_t plat_disk_idle_ms(void);                      /* since the computer's last command */
 
 /* A microSD card (fm1.toml sd = true: FM1B_SD; device/sd.c on felucca-bsp's fm1_sd_hw.h, the file system lib/sd_fs.c):
- * the m-card board on the FM-1 (github.com/jvitkauskas/m-card), on the LCD's SPI1. SDSC, SDHC and SDXC cards; FAT12,
+ * the m-card board on the FM-1 (github.com/tidelands/m-card), on the LCD's SPI1. SDSC, SDHC and SDXC cards; FAT12,
  * FAT16 and FAT32 through FatFs (lib/fatfs, ChaN's: "ff.h", f_open, f_read, ... on the drive ""), mounted by
  * plat_sd_start. Main loop only (from app_ui_init on: the screen set up), as the screen it shares the bus with: every
  * call blocks until it's done (a sector at
