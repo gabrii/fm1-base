@@ -158,12 +158,12 @@ uint8_t touch_vel(uint32_t key)
 }
 uint8_t touch_vel_contact(uint32_t key) { return touch_live ? sense_probe_velocity(key) : 0; }
 
-/* ---- key light compensation (KEY READ: COMPENSATE). A lit LED pulls up the readings of the keys in its column, so
- * a held key used to be read with its column dark, dimming that column's lights. Now the column stays lit and the
- * pull is subtracted: learned per reading type (pulled, driven) and LED count (1..4) from an occasional dark reading.
+/* ---- key light compensation (KEY READ: COMPENSATE; off by default, touch_key_read). A lit LED pulls up the readings
+ * of the keys in its column, so a held key is read with its column dark, dimming that column's lights. Compensated,
+ * the column stays lit and the pull is subtracted: learned per reading type (pulled, driven) and LED count (1..4) from an occasional dark reading.
  * A press's velocity and its release are still read dark. Integer only: this runs in the scan's interrupt. */
 #define KL_EVERY 8u                      /* one dark reading in 8 while held; a power of 2 */
-static uint8_t kl_comp = 1;
+static uint8_t kl_comp;
 static int32_t kl_off[2][5];             /* learned pull, [type][LEDs lit], x16 */
 static int32_t kl_estq[2][5];            /* pull to subtract, learned or estimated, x16 */
 static uint8_t kl_known[2][5], kl_any[2];
