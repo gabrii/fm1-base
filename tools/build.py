@@ -95,6 +95,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   usb_audio_channels = 10    the USB audio input's channels, 4, 6, 8 or 10 (the default 2: the master alone): the master on 1 and
                              2, the app's own on 3..N (FM1B_UAC_CH: plat_usb_ch in plat.h; felucca-bsp FELUCCA_UAC_CH).
                              44.1 kHz only; the ring takes 2 N bytes a frame (768 frames with FM1B_UAC_DEEP: 15 KB at 10)
+  usb_audio_stereo = true    with usb_audio_channels: the app may present the input as a plain stereo one, the master at 44.1 or
+                             48 kHz as the host asks (plat_usb_audio_stereo; FM1B_UAC_2CH, felucca-bsp FELUCCA_UAC_2CH), for
+                             phones; not with the console. 0.5 KB of RAM, ~6 KB of flash (the resampler's filter)
   usb_audio_first = true     the USB audio streaming interfaces listed first in the audio control collection
                              (felucca-bsp FELUCCA_UAC_AS_FIRST, from Felucca 1.5.1): macOS then shows the FM-1 as an audio
                              device beside its MIDI; bcdDevice +0.08 (a changed device to the computer). Not enough
@@ -2227,6 +2230,10 @@ def opt_flags():
         flags.append("-DFM1B_LCD_SLOW_NEWER=1")   # (lcd.c LCD_BAUD_NEWER 4: 12 MHz on a newer FM-1, with lcd_panel)
     if usb_audio_channels() > 2:
         flags.append(f"-DFM1B_UAC_CH={usb_audio_channels()}")  # (the host and the web: plat_usb_ch's stand-in)
+        if CONF.get("usb_audio_stereo"):
+            flags.append("-DFM1B_UAC_2CH=1")
+    elif CONF.get("usb_audio_stereo"):
+        raise SystemExit("fm1.toml usb_audio_stereo: with usb_audio_channels (2 channels are the stereo input already)")
     if "-DFM1B_COMPANION=1" in flags and PRODUCT:
         flags.append(f'-DFELUCCA_ID="{PRODUCT}"')   # (the capability query's identity in the simulator and the browser too:
                                                  # the device's build passes it anyway: the same define twice)
