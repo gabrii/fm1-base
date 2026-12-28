@@ -194,7 +194,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #endif
 #define FELUCCA_UAC FM1B_UAC
 #ifndef FM1B_UAC_48K
-#define FM1B_UAC_48K 0            /* 48 kHz too: needs uac_fir.h, the resampler's filter (not in fm1-base yet) */
+#define FM1B_UAC_48K 0            /* 48 kHz too (chip/uac_fir.h, the resampler's filter) */
 #endif
 #define FELUCCA_UAC_48K FM1B_UAC_48K
 #ifndef FM1B_UAC_OUT
@@ -205,6 +205,10 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FM1B_UAC_CH 2             /* the USB audio input's channels: 2 the master, else the app's (APP_USB_CAPTURE) */
 #endif
 #define FELUCCA_UAC_CH FM1B_UAC_CH
+#ifndef FM1B_UAC_2CH
+#define FM1B_UAC_2CH 0            /* 1: the app may present its N channels as the stereo input (plat_usb_audio_stereo) */
+#endif
+#define FELUCCA_UAC_2CH FM1B_UAC_2CH
 #ifndef FM1B_UAC_24
 #define FM1B_UAC_24 0             /* 1: 24-bit too (the input's alt setting 2; alt 1 stays 16-bit) */
 #endif
