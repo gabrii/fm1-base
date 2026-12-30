@@ -111,7 +111,7 @@ static void touch_probe_pressure(uint32_t i, uint32_t now, float sens)
         p_val[i] = 0;
         return;
     }
-    rel = (float)(pr->v > pr->base ? pr->v - pr->base : 0u);
+    rel = (float)(pr->v > pr->base ? (uint32_t)(pr->v - pr->base) : 0u);
     top = (float)(sn_cfg.t_hi > sn_cfg.t_lo ? sn_cfg.t_hi : sn_cfg.t_lo + 1u);
     if (!p_on[i]) {
         p_on[i] = 1;
