@@ -1211,7 +1211,8 @@ int app_stats_quiet(void);
  *   APP_KEY_SENSE   void app_key_sample(uint32_t key, uint32_t v, uint32_t ticks, int driven) (rows PA7 / PA8),
  *                   int app_key_drive(uint32_t key) (read it driven), void app_key_probe(uint32_t key, uint32_t v,
  *                   uint32_t pressed) (the top row), int app_key_led_ok(uint32_t key) (0: its column dark when read);
- *                   from the scan's interrupt
+ *                   from the scan's interrupt. With APP_KEY_SENSE_LIT too (lib/touch.h), app_key_sample_lit is
+ *                   called instead of app_key_sample: the same, and uint32_t nlit, the LEDs lit in the key's column
  *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
  *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
  *   APP_SYSEX_BYTE  void app_sysex_byte(uint8_t b)   every byte of a SysEx from USB, F0 and F7 too (realtime bytes
