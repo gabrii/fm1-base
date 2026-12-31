@@ -67,8 +67,15 @@
 #endif
 #ifdef APP_KEY_SENSE              /* the keys' readings (plat_sense) to the app, by key: 0..26 */
 #define FM1_KEY_OF(col, rowbit) ((uint32_t)FM1_KEYMAP[rowbit][col] - 14u)
+#ifdef APP_KEY_SENSE_LIT          /* (lib/touch.h: with how many of the column's LEDs were lit) */
+#define FM1_INPUT_ANALOG(col, rowbit, v, driven) \
+    (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_sample_lit(FM1_KEY_OF(col, rowbit), (v), fm1_ticks(), (int)(driven), \
+                                                       FM1_LIT_N(fm1_an.lit)) : (void)0)
+#define FM1_LIT_N(m) ((((m) >> 1) & 1u) + (((m) >> 2) & 1u) + (((m) >> 3) & 1u) + (((m) >> 4) & 1u))   /* LEDs lit */
+#else
 #define FM1_INPUT_ANALOG(col, rowbit, v, driven) \
     (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_sample(FM1_KEY_OF(col, rowbit), (v), fm1_ticks(), (int)(driven)) : (void)0)
+#endif
 #define FM1_INPUT_DRIVE(col, rowbit) (FM1_KEYMAP[rowbit][col] >= 14 && app_key_drive(FM1_KEY_OF(col, rowbit)))
 #define FM1_INPUT_PROBE(col, rowbit, v, pressed) \
     (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_probe(FM1_KEY_OF(col, rowbit), (v), (pressed)) : (void)0)
@@ -542,25 +549,59 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
 #endif
 #if FM1B_WIFI_OWN
 #include "wifi_own.c"             /* WiFi on the own stack (wifi/, felucca-bsp's chip/fm1_wifi.h; link/ with FM1B_LINK) */
+#if FM1B_WIFI_REMOTE
+#include "wifi_remote.c"          /* the Wi-Fi remote: one UDP link for the mirror, the app's SysEx and MIDI, paired peers */
+#endif
 #elif FM1B_WIFI
 #include "wifi.c"                 /* WiFi (ble/wifi/, the SDK's lwIP) */
 #endif
 #if FM1B_MIRROR
 #include "mirror.c"               /* the screen and the panel mirrored over USB (web/mirror/, tools/fm1_mirror.py) */
-static uint32_t mr_free(void) { return MRQ - (mr_w - mr_r); }
+#if FM1B_WIFI_REMOTE                /* fm1.toml wifi_remote = true (with wifi_stack = "own"): off by default */
+#include "mirror_wifi.c"          /* and over the Wi-Fi remote's link (UDP): the viewers, their ring */
+#define MR_NET mr_via_net
+#else
+#define MR_NET 0
+static int mr_from_usb(int op) { (void)op; return 1; }
+static void mr_net_poll(void) {}
+static uint32_t mwn_free(void) { return 0; }
+static void mwn_put(const uint8_t *p, uint32_t n) { (void)p, (void)n; }
+static int mwn_link(void) { return -1; }
+static int mwn_busy(void) { return 1; }
+static void mwn_pump(void) {}
+static int mwn_ctl_send(const uint8_t *p, uint32_t n) { (void)p, (void)n; return -1; }
+#endif
+static uint32_t mr_free(void) { return MR_NET ? mwn_free() : MRQ - (mr_w - mr_r); }
 static void mr_put(const uint8_t *p, uint32_t n)
 {
     uint32_t w = mr_w, i;
+    if (MR_NET) {
+        mwn_put(p, n);
+        return;
+    }
     for (i = 0; i < n; i++)
         mr_q[(w + i) % MRQ] = p[i];
     RING_PUBLISH();                                 /* the bytes before the index: usb.c sends whole frames */
     mr_w = w + n;
 }
-static int mr_link(void) { return usb.config ? (int)(midi_links & 0x7FFFFFFFu) : -1; }
-static void mr_pump(void) { usb_mirror_pump(); }
-static int mr_busy(void) { return !usb.config || usb.suspended || backup_streaming(); }
+static int mr_link(void)
+{
+    if (MR_NET)
+        return mwn_link();
+    return usb.config ? (int)(midi_links & 0x7FFFFFFFu) : -1;
+}
+static void mr_pump(void)
+{
+    if (MR_NET)
+        mwn_pump();
+    else
+        usb_mirror_pump();
+}
+static int mr_busy(void) { return MR_NET ? mwn_busy() : !usb.config || usb.suspended || backup_streaming(); }
 static int mr_ctl_send(const uint8_t *p, uint32_t n)
 {
+    if (MR_NET)
+        return mwn_ctl_send(p, n);
     if (sx_busy || SXQ - (so_w - so_r) < (n + 2u) / 3u)
         return -1;
     return ota_wire_send(p, n);
@@ -584,6 +625,7 @@ static uint32_t mirror_in_buttons(void) { return 0; }
 static uint32_t mirror_in_keys(void) { return 0; }
 static int32_t mirror_in_enc(int role) { (void)role; return 0; }
 static uint32_t mirror_in_master(uint32_t pot) { return pot; }
+static int mirror_muted(void) { return 0; }
 static void mirror_enc(int role, int32_t n) { (void)role, (void)n; }
 static void mirror_leds(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys)
 {
