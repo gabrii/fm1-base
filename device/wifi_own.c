@@ -48,16 +48,21 @@ _Static_assert((int)WIFI_MODE_OFF == (int)WN_MODE_OFF && (int)WIFI_MODE_AUTO == 
                "plat.h WIFI_MODE_*: wifi_nets.h's");
 
 #define WC_CH_MS 150u                    /* one channel's listening in a scan */
+#define WC_HOME_MS 150u                  /* a scan while JANK's group plays on its own channel: back there this long between two channels .. */
+#define WC_HOME_BG_MS 850u               /* .. and this long in every later sweep (AUTO's search, a list left on screen): a Link measurement has 5 retries
+                                                * of 50 ms in all, so two absences close together end it and a sync never starts (hw, 2026-12-28) */
 #define WC_STEP_MS 400u                  /* auth / assoc: the request again after this */
 #define WC_STEP_TRIES 6u                 /* .. up to this many sends (the uplink is weak: a long frame is lost often) */
 #define WC_ATTEMPTS 3u                   /* the whole join, from AUTH, this many times before FAIL */
 #define WC_HS_MS 6000u                   /* the 4-way's whole window */
 #define WC_PRE_MS 150u                   /* after the deauth: the AP drops its record of us */
 #define WC_LINK_MS 300u                  /* M4 sent -> DHCP: the AP needs this to take the key into use */
+#define WC_LOOKS 3u                      /* AUTO: sweeps in a row before that rest .. */
+#define WC_LOOKS_NEW 6u                  /* .. and in the first round after WI-FI ON or a router lost (leaving MODE JANK, the air is busy for seconds) */
 #define WC_RETRY_MS 20000u               /* AUTO: another round after a failure or nothing found */
 #define WC_LOST_MS 8000u                 /* joined, and nothing heard from the AP this long (its beacons): gone */
 #define WC_RADIO_MS 3000u                /* the radio is started this long after power-on at the earliest (the start's own work first) */
-#define OWN_RX_MAX 1024u                 /* the largest frame taken, with its receive header (a UDP datagram of 512 B and more fits) */
+#define OWN_RX_MAX FM1_WIFI_RX_MAX        /* the longest frame the MAC hands over: one longer than the buffer would stay half read in its queue, and what follows be misread */
 #define OWN_UDP_MAX 512u                 /* the largest datagram sent */
 
 /* ---- the radio's two buffers: main RAM below FM1_WIFI_DMA_TOP (tools/build.py checks their addresses in the map) */
@@ -148,6 +153,7 @@ static void own_store_poll(void)                 /* a change saved from the main
 /* ---- the radio */
 static void wt_prepare(uint32_t len, uint32_t wcid, uint32_t ack);   /* (wifi_own_tune.c: a frame at the tuning's rate) */
 static void wt_radio_up(void);
+static void wt_filter(uint32_t v);               /* (the MAC's receive filter: every write of it, so the tuning knows what is in) */
 static void wt_heard(int8_t rssi);
 static int own_radio_started(void) { return fm1_wifi_is_up(); }
 /* the Wi-Fi side up: 1 now (or already), 0 not yet (Bluetooth still starting), -1 it cannot (no radio in this build) */
@@ -447,8 +453,13 @@ static int un_local(uint32_t len)                 /* the IP layer's frame at own
     return !un.usb && (w & UN_AIR);
 }
 #endif
+static int jn_away(void);
+static void jn_air_dst(uint8_t dst[6]);           /* (below: the group's units are not known here yet) */
 static void jn_air(uint32_t len)                  /* MODE JANK: wifi_txb's frame out on the group's air, as it is */
 {
+    if (jn_away())
+        return;                                   /* (the radio is on another channel: nobody of the group there) */
+    jn_air_dst(own_frame() + 4);
     wt_prepare(len, JN_WCID, !(own_frame()[4] & 1u));   /* (no key, no client entry; unicast acknowledged, a group frame not) */
     if (fm1_wifi_tx(wifi_txb) == 0)
         wl.n_tx++;
@@ -511,6 +522,7 @@ static void own_ip_attach(void)                   /* the app's ports and the gro
 }
 static uint32_t own_group;                        /* the multicast group the app joined (plat_net_join) */
 static void jn_rx(const uint8_t *f, uint32_t len, int8_t rssi, int64_t now);
+static void wc_on_scan(const uint8_t *f, uint32_t len, int8_t rssi, int64_t now);
 static void jn_beside_poll(void);
 static int jn_beside_rx(const uint8_t *f, uint32_t len, int8_t rssi);
 #if OWN_LEGS
@@ -575,7 +587,7 @@ static void wl_poll(void)                         /* once a main-loop pass */
         own_rx(wa_rx, 24u);                       /* (the access point answers probes and joins among the neighbours' traffic) */
     else
 #endif
-    own_rx(WL_JN ? jn_rx : wl_rx, WL_JN ? 24u : 6u);                            /* (a few frames a pass: the rest wait in the MAC) */
+    own_rx(WL_JN ? jn_away() ? wc_on_scan : jn_rx : wl_rx, WL_JN ? 24u : 6u);                            /* (a few frames a pass: the rest wait in the MAC) */
     now = own_us();
     tx_len = wifi_ip_poll(&wl.ip, now, own_frame());
     if (tx_len)
@@ -648,6 +660,9 @@ static struct {
     uint8_t joined_slot;                          /* 1 + the saved slot joined (0: none) */
     uint8_t attempt;                              /* the join's attempt (1..WC_ATTEMPTS) */
     uint8_t scan_once;                            /* plat_wifi_scan: one sweep asked */
+    uint8_t quick;                                /* the list just came on screen: this sweep goes on sooner (WC_HOME_MS), the next ones do not */
+    uint8_t home;                                 /* SCAN between two channels: the radio is back on JANK's (wc_next) */
+    uint8_t looks;                                /* AUTO: sweeps left in a row while no saved network is found (WC_LOOKS, then WC_RETRY_MS) */
     uint32_t fails;                               /* failures since the start (plat_wifi_fails) */
     uint32_t t0, t_retry, sweeps;                 /* ms of this state's start / the last failure; scan sweeps done */
     struct wn_ap ap;                              /* the AP being joined */
@@ -670,6 +685,7 @@ static struct wn_scan wc_tab;                     /* the APs heard */
 static struct {
     uint8_t up, fail;                     /* running; the radio cannot start */
     uint8_t grp;
+    uint8_t off;                          /* up on its own channel, and the radio is on another one for a moment (the manager's scan) */
     uint8_t beside;                       /* up beside the joined station (WI-FI ON too): the router's channel, the station's keys and filter, no IP of its own */
     uint8_t unlock_n;                     /* UNLOCK frames still to send (the lock ended while the station is joined) */
     uint16_t ctr;                         /* the LOCK frames' counter */
@@ -677,8 +693,21 @@ static struct {
     uint32_t t_seen;                      /* ms a LOCK of our group was last heard (another unit locked on this channel) */
     struct jn_net n;
 } jnk;
+static int jn_is_beside(void) { return JNK_UP && jnk.beside; }
+static void jn_air_dst(uint8_t dst[6]) { jn_mark(&jnk.n, dst, own_ms()); }   /* (a jank beside a router acknowledges nothing: sent to it as a group frame) */
 static uint32_t own_jank_group(void) { return wn_st.ap.grp >= 1u && wn_st.ap.grp <= WN_GROUPS ? wn_st.ap.grp : 1u; }
 static int own_jank(void) { return FM1B_WIFI_JANK && wn_jank_on(&wn_st); }   /* (JANK's switch; WI-FI's may be ON too: then the group is beside the station) */   /* (wifi_jank only: plat.h FM1B_WIFI_JANK) */
+static int jn_away(void) { return FM1B_WIFI_JANK && jnk.off; }
+/* WI-FI ON and no router: the manager leaves the radio to JANK, but for its scans' moments; not while it joins or is joined */
+static int wc_joins(void) { return wc.st >= WC_PMK && wc.st != WC_FAIL; }
+static int wc_radio_free(void) { return wc.st == WC_IDLE || wc.st == WC_SCAN || (wc.st == WC_FAIL && wc.fail != WCF_NOCAL); }
+static void jn_home(void)                /* a scan's moment on another channel is over: back on the group's */
+{
+    if (jnk.off && (wc.st != WC_SCAN || wc.home)) {
+        fm1_wifi_set_channel(jnk.n.ch);
+        jnk.off = 0;
+    }
+}
 static void jn_new_addr(void)             /* the address is someone else's too: another one, Link told */
 {
     uint8_t b[2];
@@ -728,13 +757,18 @@ static void jn_start(void)
     wl.n_rx = wl.n_kept = wl.n_tx = wl.n_tx_err = 0;
     wl.jn = wl.on = 1;
     jnk.up = 1;
+    jnk.off = 0;
+    if (wc.st == WC_SCAN) {                       /* (in the middle of a scan: the group's channel first, the scan goes on from there) */
+        wc.home = 1;
+        wc.t0 = own_ms();
+    }
     own_on_addr(0, wl.ip.ip);
 }
 static void jn_stop(void)
 {
     wl_stop();
     wl.jn = 0;
-    jnk.up = 0;
+    jnk.up = jnk.off = 0;
 }
 /* JANK beside WI-FI (docs/netsplit.md, stage 2; measured on hardware 2026-12-02: the station filter hears the group's frames, the keys stay,
  * WCID 8 beside WCID 1, the router link holds). The group is on the router's channel; the one IP layer is the station's (Link runs on the
@@ -803,20 +837,29 @@ static void jn_poll(void)                 /* after the manager and the access po
             jnk.beside ? jn_beside_stop() : jn_stop();
         return;
     }
-    if (wn_wifi_on(&wn_st)) {                 /* WI-FI ON as well: beside the station, while it is joined; no scan or sweep of ours leaves its channel */
+    if (wn_wifi_on(&wn_st)) {                 /* WI-FI ON as well: beside the station, while it is joined; no scan or sweep of ours leaves its channel.
+                                               * No router (none in reach, none chosen): the group on its own channel, as with WI-FI OFF (the User,
+                                               * 2026-12-27); the manager's scans borrow the radio a channel at a time (wc_next), a join takes it */
         int joined = wl.joined && wl.on && !wl.jn && wl.ip.ip && wc.ap.ch >= 1u && wc.ap.ch <= 13u;
-        if (jnk.up && !jnk.beside)
-            jn_stop();                        /* (it was the group's own service: down first, the manager takes the radio) */
+        if (jnk.up && !jnk.beside) {
+            if (wc_joins() || jnk.grp != own_jank_group())
+                jn_stop();                    /* (a join: the manager takes the radio; another group: another channel, the next pass) */
+            else
+                jn_home();
+        }
         else if (jnk.up && (!joined || jnk.grp != own_jank_group() || jnk.n.ch != wc.ap.ch))
             jn_beside_stop();
         else if (!jnk.up && joined)
             jn_beside_start();
+        else if (!jnk.up && !wl.joined && wc_radio_free())
+            jn_start();
         return;
     }
     if (jnk.up && jnk.beside)
         jn_beside_stop();
     if (jnk.up && jnk.grp != own_jank_group())
         jn_stop();                        /* (another group: another channel, the next pass) */
+    jn_home();                            /* (WI-FI turned OFF in the middle of a scan) */
     if (!jnk.up && now >= WC_RADIO_MS) {
         int r = own_radio_up();
         jnk.fail = r < 0;
@@ -875,7 +918,7 @@ static void un_poll(void)
 {
     const uint8_t *p;
     uint32_t n;
-    int cable = usb_ncm_ready(), mode_ok = wn_st.mode == WN_MODE_OFF || LG_ON;   /* (WI-FI off: JANK alone or neither; WI-FI ON: the cable is the second leg, lg_wanted) */
+    int cable = usb_ncm_ready(), mode_ok = wn_st.mode == WN_MODE_OFF || WL_JN || LG_ON;   /* (WI-FI off: JANK alone or neither; the group on its own channel; WI-FI ON: the cable is the second leg, lg_wanted) */
     if (!cable || !mode_ok) {                     /* nothing to carry: the computer's frames read and dropped */
         if (un.usb) {
             wl_stop();
@@ -1008,7 +1051,17 @@ static void lg_poll(void)                         /* once a pass, after the grou
 static int wc_auto(void) { return wn_st.mode == WN_MODE_AUTO; }   /* (saved networks joined by themselves) */
 static int wc_mode_off(void) { uint8_t m = wn_st.mode; return m == WN_MODE_OFF || m == WN_MODE_AP || m == WN_MODE_AP_MAN; }   /* (JANK alone is WI-FI OFF: the manager rests) */
 static void wc_to(uint32_t st) { wc.st = (uint8_t)st; wc.t0 = own_ms(); }
-static void wc_fail(uint32_t why) { wc.fail = (uint8_t)why; wc.fails++; wc_to(WC_FAIL); wc.t_retry = own_ms(); }
+static void wc_fail(uint32_t why)
+{
+    if (why != WCF_NOCAL && why != WCF_NOAP)      /* a join failed or the AP went: it must be heard again to be chosen again. The table is
+                                                   * kept from sweep to sweep, and AUTO takes the most recent saved network in it: one that
+                                                   * is gone hid every other for good (2026-12-31, an access point switched off) */
+        wn_scan_drop(&wc_tab, wc.ap.bssid);
+    wc.fail = (uint8_t)why;
+    wc.fails++;
+    wc_to(WC_FAIL);
+    wc.t_retry = own_ms();
+}
 static void wc_send(uint32_t len) { own_tx(len, 1u, 1u); }
 static void wc_on_scan(const uint8_t *f, uint32_t len, int8_t rssi, int64_t now)
 {
@@ -1109,11 +1162,26 @@ static void wc_retry_or_fail(uint32_t why)        /* the join again from AUTH (a
     }
     wc_fail(why);
 }
+static void wc_tune(void)                         /* a scan's channel (JANK's group, on its own one, waits: jn_away) */
+{
+    fm1_wifi_set_channel(wc.ch);
+    wc.home = 0;
+    jnk.off = WL_JN;
+}
+static void wc_next(uint32_t ch, uint32_t now)    /* a scan's next channel: at once, or after a moment on JANK's (jn_poll tunes back) */
+{
+    wc.ch = (uint8_t)ch;
+    wc.t0 = now;
+    if (WL_JN)
+        wc.home = 1;
+    else
+        wc_tune();
+}
 static void wc_sweep(void)                        /* a scan from channel 1 */
 {
     wc.ch = 1;
-    fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, FM1_WIFI_RX_FILTER_ALL);
-    fm1_wifi_set_channel(wc.ch);
+    wt_filter(FM1_WIFI_RX_FILTER_ALL);            /* (JANK's own is back with its channel: wt_poll) */
+    wc_tune();
     wc_to(WC_SCAN);
 }
 /* a join by name; 0 accepted, -1 the manager is off (MODE OFF, AP) or the name is bad, -2 no password and not a saved
@@ -1160,18 +1228,24 @@ static void wc_scan_step(void)
 {
     uint32_t now = own_ms();
     int slot = 0, a;
+    if (wc.home) {                                /* (on JANK's channel; the first sweep, a list's first and an asked one go on sooner) */
+        if (now - wc.t0 >= (wc.quick || wc.scan_once || wc_req.on || !wc.sweeps ? WC_HOME_MS : WC_HOME_BG_MS)) {
+            wc.t0 = now;
+            wc_tune();
+        }
+        return;
+    }
     own_rx(wc_on_scan, 8u);
     if (now - wc.t0 < WC_CH_MS)
         return;
     if (wc.ch < 13u) {
-        wc.ch++;
-        fm1_wifi_set_channel(wc.ch);
-        wc.t0 = now;
+        wc_next(wc.ch + 1u, now);
         return;
     }
     wc.sweeps++;
     wc.t_retry = now;
     wc.scan_once = 0;
+    wc.quick = 0;
     if (wc_req.on) {                              /* a request by name: its strongest AP, or another sweep, or NOT FOUND */
         a = wn_scan_best_for(&wc_tab, wc_req.ssid, wc_req.ssid_len);
         if (a >= 0) {
@@ -1194,9 +1268,7 @@ static void wc_scan_step(void)
             memset(&wc_req, 0, sizeof wc_req);
             wc_fail(WCF_NOAP);
         } else {
-            wc.ch = 1;
-            fm1_wifi_set_channel(wc.ch);
-            wc.t0 = now;
+            wc_next(1u, now);
         }
         return;
     }
@@ -1205,10 +1277,13 @@ static void wc_scan_step(void)
         return;
     }
     if (wc.scan_want) {                           /* the app's list is on screen: another sweep, the table kept */
-        wc.ch = 1;
-        fm1_wifi_set_channel(wc.ch);
-        wc.t0 = now;
+        wc_next(1u, now);
+    } else if (wc_auto() && !wl.joined && !WL_JN && wn_count(&wn_st) && wc.looks > 1u) {
+        wc.looks--;
+        wc_next(1u, now);                         /* (a channel is heard for about one beacon: one lost must not cost WC_RETRY_MS. Not
+                                                   * beside JANK's group, whose channel each sweep leaves) */
     } else {
+        wc.looks = WC_LOOKS;
         wc_to(WC_IDLE);
     }
 }
@@ -1240,6 +1315,8 @@ static void wc_poll(void)                         /* once a main-loop pass: one 
         if (r == 0)
             break;
         wc_scan_clear();
+        wc.looks = WC_LOOKS_NEW;
+        wc.t_retry = now - WC_RETRY_MS;           /* (just switched on: AUTO looks at once) */
         wc_to(WC_IDLE);
         break;
     }
@@ -1331,6 +1408,7 @@ static void wc_poll(void)                         /* once a main-loop pass: one 
             wl.joined = 0;
             wc.joined_slot = 0;
             wc_fail(WCF_LOST);
+            wc.looks = WC_LOOKS_NEW;
             wc.t_retry = now - WC_RETRY_MS;       /* (AUTO: looks for a network again at once) */
         }
         break;
@@ -1425,7 +1503,7 @@ int plat_wifi_jank(void)
         return -2;
     return JNK_UP ? (int)jn_count(&jnk.n, own_ms()) : -1;
 }
-int plat_wifi_jank_why(void)                      /* JANK's reason: 0 on the air or OFF, 1 waits (WI-FI is ON and not joined: scanning, joining, lost), 2 not allowed (own network) */
+int plat_wifi_jank_why(void)                      /* JANK's reason: 0 on the air or OFF, 1 waits (WI-FI is ON and joining, or its radio is starting), 2 not allowed (own network) */
 {
     if (!own_jank())
         return wn_ap_mode(&wn_st) ? 2 : 0;
@@ -1500,7 +1578,14 @@ int plat_wifi_scan(void)
     wc.scan_once = 1;
     return 0;
 }
-void plat_wifi_scanning(int on) { wc.scan_want = (uint8_t)(on != 0); }
+void plat_wifi_scanning(int on)                   /* (called at every pass: the change to on starts the quick sweep) */
+{
+    if (!on)
+        wc.quick = 0;
+    else if (!wc.scan_want)
+        wc.quick = 1;
+    wc.scan_want = (uint8_t)(on != 0);
+}
 int plat_wifi_found(int i, char *ssid, int *rssi, int *secured)
 {
     if (i < 0 || i >= wc_tab.n)

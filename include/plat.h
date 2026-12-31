@@ -347,11 +347,12 @@ int32_t plat_bta_latency_us(void);     /* what the stream adds on the FM-1's sid
                                         * An app that follows a clock may play that much earlier (the device's own
                                         * buffer comes on top and is not known) */
 /* the stream's SBC encoding as the app's render jobs (an app with a second core; fm1.toml bt_audio_jobs = true: FM1B_BTA_JOBS,
- * 1,280 B more of the pool, and not with cpu2_fallback; without it these do nothing). With keep on, the frames a render's output completes are kept and
+ * 1,280 B more of the pool; without it these do nothing). With keep on, the frames a render's output completes are kept and
  * not encoded at the feed; the next render encodes them, one a plat_bta_job call (either core, from the render: not the
  * main loop), and the next feed sends them (one half later, the same bytes). One frame is encoded at a time: a call that
  * finds one being encoded by the other core, or none left, does nothing. Those the render did not encode, the feed
- * encodes as before. Without Bluetooth audio: 0, nothing */
+ * encodes as before, and with cpu2_fallback also the one a second core given up was at. Without Bluetooth audio: 0,
+ * nothing */
 int plat_bta_job_pending(void);        /* kept frames not yet taken by a job (the one being encoded is not counted) */
 void plat_bta_job(void);               /* the next one encoded (nothing when one is being encoded, or none is left) */
 void plat_bta_job_keep(int on);        /* the render takes them (1) or not (0: encoded at the feed, as before) */
@@ -513,7 +514,7 @@ struct plat_wifi_tune {
     uint8_t on;                        /* the switches on (PLAT_WIFI_TUNE_*) */
     uint8_t cal;                       /* (a) the VM: 0 not read yet (CAL never on with the radio up), 1 a valid 187, 2 none */
     uint8_t cal_in;                    /* .. its fields are in the PHY now */
-    uint8_t filt_sta;                  /* (b) the station filter (0x17F97) is in now */
+    uint8_t filt_sta;                  /* (b) the filter in now: 1 the station's (0x17F97), 2 and no other network's frames */
     uint8_t agc_gain;                  /* (c) the AGC's highest gain now (66: the start's) */
     uint8_t rate_slow;                 /* (f) fallen back: everything at 1 Mb/s for now */
     uint16_t tx_kbps;                  /* unicast data's rate now */
@@ -552,7 +553,7 @@ int plat_wifi_ap_channel_auto(void);   /* 1: CHANNEL is AUTO */
 int plat_wifi_ap_name(char *name);     /* the network's name (33 bytes, may be 0): its length */
 int plat_wifi_set_jank(int on);          /* JANK's switch alone (WI-FI's stays; both may be ON, beside each other on the router's channel): 0, or -1 refused (WI-FI is the own network, or no JANK in this build) */
 int plat_wifi_jank_on(void);            /* JANK's switch */
-int plat_wifi_jank_why(void);           /* JANK's reason: 0 on the air or OFF, 1 waits (WI-FI is ON and not joined), 2 not allowed (WI-FI is the own network) */
+int plat_wifi_jank_why(void);           /* JANK's reason: 0 on the air or OFF, 1 waits (WI-FI is ON and joining; with no router the group is on its own channel), 2 not allowed (WI-FI is the own network) */
 int plat_wifi_jank_ch(void);            /* the channel the group is on (0: not up); beside the router: the router's */
 int plat_wifi_jank_locked(void);        /* 0 alone, 1 beside the router (this unit sends the LOCK frame), 2 and another unit's LOCK of the group was heard on this channel lately */
 int plat_wifi_jank(void);               /* MODE JANK: the FM-1s heard lately (0: none yet), -1 not running (starting, another mode), -2 the radio cannot start */
@@ -1210,7 +1211,8 @@ int app_stats_quiet(void);
  *   APP_KEY_SENSE   void app_key_sample(uint32_t key, uint32_t v, uint32_t ticks, int driven) (rows PA7 / PA8),
  *                   int app_key_drive(uint32_t key) (read it driven), void app_key_probe(uint32_t key, uint32_t v,
  *                   uint32_t pressed) (the top row), int app_key_led_ok(uint32_t key) (0: its column dark when read);
- *                   from the scan's interrupt
+ *                   from the scan's interrupt. With APP_KEY_SENSE_LIT too (lib/touch.h), app_key_sample_lit is
+ *                   called instead of app_key_sample: the same, and uint32_t nlit, the LEDs lit in the key's column
  *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
  *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
  *   APP_SYSEX_BYTE  void app_sysex_byte(uint8_t b)   every byte of a SysEx from USB, F0 and F7 too (realtime bytes
