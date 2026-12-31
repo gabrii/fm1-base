@@ -81,7 +81,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              whose arena gets them back while Bluetooth audio is off. Default "static"
   bt_audio_jobs = true       with bt_audio and cpu2: the app runs the stream's SBC frames as render jobs (plat.h plat_bta_job*,
                              FM1B_BTA_JOBS): 1,280 B more pool for the two kept frames. Off by default: the feed
-                             encodes them, and the calls do nothing. Not with cpu2_fallback
+                             encodes them, and the calls do nothing
   bt_audio_buffer = 12       with bt_audio: packets (8.7 ms each, 24 at most) held back when the stream starts, then sent
                              evenly, so a render that falls behind for a moment leaves no gap in the headphones (FM1B_BTA_BUFFER,
                              bt/br/bt_pace.c). It adds that much latency and no RAM. Off (0) by default
@@ -375,6 +375,13 @@ app.h); the build prints what it has.
   wifi_ap_power_save = 2     with wifi_ap = true: power save for dozing clients (FM1B_WIFI_AP_PSQ): up to that many frames
                              (1..8, 576 B each, in the access point's memory) held for a phone or laptop that dozes
                              between beacons, the beacon's TIM, PS-Poll. Off by default (true: 2)
+  wifi_ap_digits = true      with wifi_ap: the password made for the FM-1's own network is 8 digits, easy to type on a
+                             phone or tablet (FM1B_WIFI_AP_DIGITS), instead of 12 letters and digits
+  wifi_remote = true         with wifi_stack = "own": what a computer sends over USB-MIDI, over Wi-Fi too, on one UDP
+                             link (FM1B_WIFI_REMOTE, device/wifi_remote.c, docs/wifi/REMOTE.md; port 5959): the screen
+                             mirror (with mirror = true: mirror_wifi.c, viewers beside USB's), the app's SysEx (an app
+                             with APP_SYSEX: net_sysex.c) and MIDI. A device is taken only once it sends the code the
+                             FM-1's screen shows. Off by default: with the mirror, its ring is ~4.7 KB of RAM
   wifi_jank = true           with wifi_stack = "own": MODE JANK (FM1B_WIFI_JANK, wifi/wifi_jank.h), the FM-1s of a group on
                              one channel with no access point. Its frames are open (no keys): anyone in range can read
                              them and send into the group, so it is off by default
@@ -439,7 +446,7 @@ own instead, with the tree read-only (tc). The package's three SDK files come fr
 .toolchain/ac79-sdk (the same script).
 
   toolchain = "open"         (or FM1B_TOOLCHAIN=open in the environment; "jieli", the default, over fm1.toml's) the open
-                             pi32v2 LLVM toolchain instead (github.com/jvitkauskas/pi32v2-llvm: clang, ld.lld,
+                             pi32v2 LLVM toolchain instead (github.com/tidelands/pi32v2-llvm: clang, ld.lld,
                              llvm-objcopy, llvm-objdump), run natively, no container: FM1B_OPEN_TC its bin/ (default
                              ~/.pi32v2-llvm/current/bin). JieLi's -mfprev1 is left out (open_tool); llvm-objdump's text
                              is rewritten as JieLi's objdump's for the checks (open_dis). FM1B_OPEN_CFLAGS: more flags for
@@ -573,11 +580,11 @@ def toolchain():
 
 def open_tc():
     """the open toolchain's bin/ (FM1B_TOOLCHAIN=open or fm1.toml toolchain = "open"): pi32v2-llvm's clang, ld.lld and
-    binary tools (github.com/jvitkauskas/pi32v2-llvm), run natively; FM1B_OPEN_TC, else ~/.pi32v2-llvm/current/bin"""
+    binary tools (github.com/tidelands/pi32v2-llvm), run natively; FM1B_OPEN_TC, else ~/.pi32v2-llvm/current/bin"""
     d = Path(os.environ.get("FM1B_OPEN_TC") or Path.home() / ".pi32v2-llvm" / "current" / "bin").expanduser()
     if not (d / "clang").exists() or not (d / "ld.lld").exists():
         raise SystemExit(f"build: the open toolchain is not at {d} (FM1B_OPEN_TC: its bin/, with clang and ld.lld; "
-                         "github.com/jvitkauskas/pi32v2-llvm releases)")
+                         "github.com/tidelands/pi32v2-llvm releases)")
     return d.resolve()
 
 
@@ -1169,17 +1176,13 @@ def bta_buffer_flags():
 
 def bta_jobs_flags():
     """fm1.toml bt_audio_jobs = true (with bt_audio): the app runs the stream's SBC frames as render jobs (plat.h
-    plat_bta_job*, FM1B_BTA_JOBS). It needs cpu2 (the jobs' lock is the two cores'), and not cpu2_fallback: a second core
-    retired in the middle of a job leaves its frame in flight and the lock's flag set, and the feed's flush would wait
-    for it in the audio interrupt until the watchdog restarts"""
+    plat_bta_job*, FM1B_BTA_JOBS). It needs cpu2 (the jobs' lock is the two cores'). With cpu2_fallback a second core
+    retired in the middle of a job leaves its frame in flight and the lock's flag set: the feed lets both go and encodes
+    that frame itself (bt_keep.c ba_keep_lost)"""
     if not CONF.get("bt_audio_jobs"):
         return []
     if not CONF.get("cpu2"):
         raise SystemExit("build: fm1.toml bt_audio_jobs = true needs cpu2 = true (the jobs' lock is the two cores')")
-    if CONF.get("cpu2_fallback"):
-        raise SystemExit("build: fm1.toml bt_audio_jobs = true does not go with cpu2_fallback = true (a second core retired "
-                         "in the middle of a job leaves its frame in flight, and the feed would wait for it in the audio "
-                         "interrupt until the watchdog restarts): leave cpu2_fallback off, a failure then restarts the FM-1")
     return ["-DFM1B_BTA_JOBS=1"]
 
 
@@ -1458,6 +1461,10 @@ def wifi_own_flags(host=False):
         f.append("-DFM1B_WIFI_AP=1")
         if WIFI_AP_PSQ:                             # power save: frames held for dozing clients (device/wifi_own_ap.c)
             f.append(f"-DFM1B_WIFI_AP_PSQ={WIFI_AP_PSQ}")
+    if CONF.get("wifi_remote"):                     # the Wi-Fi remote: mirror, the app's SysEx, MIDI (device/wifi_remote.c)
+        f.append("-DFM1B_WIFI_REMOTE=1")
+    if CONF.get("wifi_ap_digits"):                  # the password made for the FM-1's own network: 8 digits (wifi/wifi_nets.h)
+        f.append("-DFM1B_WIFI_AP_DIGITS=1")
     if CONF.get("wifi_jank"):                       # MODE JANK: open frames, no keys (plat.h FM1B_WIFI_JANK)
         f.append("-DFM1B_WIFI_JANK=1")
     if CONF.get("usb_net"):                         # the USB network adapter (plat.h plat_usb_net_*)
@@ -2581,7 +2588,7 @@ def build_rfm1():
                          "the data does not fit)")
     manifest = {"rfm1": 1, "abi": 6, "id": rid, "name": app_name, "version": version, "license": licence,
                 "source_url": source_url, "authors": authors,
-                "glue_url": f"https://github.com/charlesvestal/fm1-base/tree/{base_head}" if base_head else None,
+                "glue_url": f"https://github.com/tidelands/fm1-base/tree/{base_head}" if base_head else None,
                 "built_by": f"fm1-base {base_head[:7]} tools/build.py --rfm1, zig cc {zig_version}", "memory_mib": mem}
     manifest = {k: v for k, v in manifest.items() if v}
     import json
@@ -2638,7 +2645,7 @@ def main():
             raise SystemExit("wifi_stack = \"own\" needs the own Bluetooth stack's radio: not with --no-ble")
         if CONF.get("net"):
             raise SystemExit("fm1.toml net: lwIP's sockets, not with wifi_stack = \"own\" (plat_net_udp_* instead)")
-    for key in ("link", "wifi_ap", "wifi_jank", "usb_net"):
+    for key in ("link", "wifi_ap", "wifi_jank", "usb_net", "wifi_remote", "wifi_ap_digits"):
         if CONF.get(key) and not WIFI_OWN:
             raise SystemExit(f"fm1.toml {key} = true: with wifi = true and wifi_stack = \"own\"")
     LINK = WIFI_OWN and bool(CONF.get("link"))
