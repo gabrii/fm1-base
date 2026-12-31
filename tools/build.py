@@ -403,6 +403,9 @@ app.h); the build prints what it has.
                              `ir_pass IN.ll OUT.ll [UNIT]` (UNIT: an o2 unit's path relative to APP_DIR; none for
                              unity.c), then compiles OUT.ll at the unit's level (an app marking its cold code
                              minsize: Melodee's idea). Without changes the round trip makes the same code
+  asm_pass = "tools/loops.py"   with ir_pass and the open toolchain: a pass over the assembly of the o2 units in asm_units
+                             (["dsp/voice.c"]), `asm_pass IN.s OUT.s UNIT IN.o` (IN.o: the compiler's object of the same
+                             code); the unit's object is made from OUT.s, or stays IN.o when the pass writes none
 The app's own code that runs from RAM (out of the XIP cache's way: an audio path) goes in section .app_ram (plat.h
 PLAT_RAM_CODE): copied at boot with .ram_text, inside the guard's RAM code window (between _ar_start and _ar_end). It
 may call only RAM code, to any depth, and nothing through a pointer (tools/ramcode.py, over the disassembly). XIP code
@@ -1634,7 +1637,21 @@ def build_app():
         if os.environ.get("FM1B_OPT_IR") == "1" or CONF.get("stack_check"):   # each unit's IR as its code is made from it (the optimiser's
             # output, the backend's input: tools/stack_depth.py resolves the indirect calls on it)
             cg += [(*c[:-4], "-S", "-emit-llvm", c[-3], "-o", Path(str(c[-1])).with_suffix(".opt.ll")) for c in cg]
+        asm_pass = CONF.get("asm_pass") if OPEN else None
+        by_asm = [(f, o) for f, o in o2_units if asm_pass and os.path.relpath(f, APP) in CONF.get("asm_units", [])]
+        cg += [("cc", *o2_level(opt, f, os_units), "-S", o.with_suffix(".pass.ll"), "-o", o.with_suffix(".s")) for f, o in by_asm]
         tc_all(*cg)
+        for f, o in by_asm:                       # the app's pass over their assembly, and their objects from that
+            out = o.with_suffix(".pass.s")
+            out.unlink(missing_ok=True)
+            r = subprocess.run([sys.executable, str(APP / asm_pass), *map(str, (o.with_suffix(".s"), out, os.path.relpath(f, APP), o))],
+                               capture_output=True, text=True)
+            sys.stdout.write(r.stdout)
+            if r.returncode:
+                sys.stderr.write(r.stderr)
+                raise SystemExit(f"build: {asm_pass} failed")
+            if out.exists():
+                tc("cc", f"-mcpu={CPU}", "-Wno-unused-command-line-argument", "-c", out, "-o", o)
     elf = OUT / (NAME + ".elf")
     # unreferenced functions (each in its own section: -ffunction-sections) are dropped: the DSP keeps
     # mono reference paths for the host tests that the firmware no longer calls. The BT libraries are LTO
