@@ -156,5 +156,36 @@ ok(len(errs) == 1 and "XIP code calls RAM code directly: xip_caller at 0x2000300
 errs, notes = run(RAM_TO_RAM, ar_end=0x1c00020)
 ok(errs == [] and notes == [], f"no .app_ram: nothing checked, nothing said ({errs}, {notes})")
 
+# RAM code left in the flash and copied into RAM to run (device/ram_once.h): it calls nothing, stays in its function and
+# names no address in the flash
+ONCE = """
+fl_id:
+ 2000400:    00 2a             \tr0 = r0 + r0
+ 2000402:    c1 ff 08 e0 ee 01 \tr1 = 32432136 <_spare_end+0x26E40C : 1eee008 >
+ 2000408:    01 ff 00 10 60 01 \tif (r1 != 0) goto -14 <fl_id+0x0 : 2000400 >
+ 200040e:    81 00             \trts
+
+cache_set:
+ 2000410:    00 2a             \tr0 = r0 + r0
+ 2000412:    81 00             \trts
+
+after:
+ 2000414:    80 ea 08 00       \tcall 8 <xip_helper : 2000200 >
+"""
+ONCE_SYMS = "02000400 g       .text\t00000000 _rs_start\n02000414 g       .text\t00000000 _rs_end"
+errs, notes = ramcode.once(ONCE_SYMS, ONCE)
+ok(errs == [] and len(notes) == 1 and "20 B, fl_id, cache_set;" in notes[0], f"code that runs from a copy passes ({errs}, {notes})")
+for old, new, what in (
+        ("r0 = r0 + r0\n 2000412", "call 8 <xip_helper : 2000200 >\n 2000412", "calls: cache_set at 0x2000410"),
+        ("r0 = r0 + r0\n 2000412", "goto r3\n 2000412", "calls: cache_set at 0x2000410"),
+        ("goto -14 <fl_id+0x0 : 2000400 >", "goto 2 <cache_set : 2000410 >", "jumps out of its function: fl_id at 0x2000408"),
+        ("r1 = 32432136 <_spare_end+0x26E40C : 1eee008 >", "r1 = 33555456 <fl_id : 2000400 >", "uses an address in the flash: fl_id at 0x2000402"),
+        ("r1 = 32432136 <_spare_end+0x26E40C : 1eee008 >", "r1 = 0x2040000", "uses an address in the flash: fl_id at 0x2000402")):
+    assert old in ONCE
+    errs, _ = ramcode.once(ONCE_SYMS, ONCE.replace(old, new, 1))
+    ok(len(errs) == 1 and what in errs[0], f"refused: {what} ({errs})")
+errs, notes = ramcode.once("", ONCE)
+ok(errs == [] and notes == [], "no group: nothing checked, nothing said")
+
 print("ramcode: " + ("FAILED" if failed else "all passed"))
 sys.exit(1 if failed else 0)

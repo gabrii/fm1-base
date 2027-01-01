@@ -166,7 +166,11 @@ static void cpu2_flash_wait(void);               /* (cpu2.c: the XIP goes off in
 static void erase_gap(void);                     /* (between an erase's windows: plat_erase_gap's) */
 #define FLS_GAP_HOOK() erase_gap()
 #endif
+/* felucca-bsp's RAM code, but without `used`: what nothing calls is not built (ram_once.h has the start's in a group of its
+ * own) */
+#define RAMFN __attribute__((section(".ram_text"), noinline))
 #include "fm1_flash.h"
+#include "ram_once.h"
 #include "fm1_xip.h"
 #include "fm1_perf.h"
 #include "fm1_clock.h"
@@ -177,7 +181,18 @@ static void erase_gap(void);                     /* (between an erase's windows:
 #define FM1B_CACHE_RAM 0
 #endif
 #if FM1B_CACHE_RAM
+#if __clang_major__ >= 16
+/* (its code that sets the ways: in the start's group, under another name; fm1_cache_ram_init takes the name alone, this
+ * function, which runs the copy. JieLi's compiler leaves it in .ram_text, as it does the group's others: ram_once.h) */
+static uint32_t fm1_cache_set(uint32_t dway, uint32_t iway);
+#define FM1_CR_RAMFN __attribute__((section(".ram_text_start"), noinline, used))
+#define fm1_cache_set(dway, iway) once_cache_set_ram(dway, iway)
+#endif
 #include "fm1_cache_ram.h"        /* data-cache ways as RAM (fm1.toml cache_ram_ways): plat_cache_ram */
+#if __clang_major__ >= 16
+#undef fm1_cache_set
+static uint32_t fm1_cache_set(uint32_t dway, uint32_t iway) { return RAM_START(once_cache_set_ram)(dway, iway); }
+#endif
 #endif
 
 #include "libc.c"

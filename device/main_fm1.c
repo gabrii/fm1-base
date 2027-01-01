@@ -43,7 +43,7 @@ static uint8_t safe_mode;                           /* two failed boots: no audi
 static uint8_t cpu_396;                             /* the start raised the CPU to 396 MHz (plat_cpu_396) */
 int plat_cpu_396(void) { return cpu_396; }
 #endif
-int8_t clock_fix;                                   /* fm1_clock_stock() at the start: 0 stock already, 1 set, -1 failed */
+int8_t clock_fix;                                   /* the stock clock at the start: 0 stock already, 1 set, -1 failed */
 static uint8_t power_boot[4];                       /* ANA_CON0, CON5, CON7, WLDO12_AUTO as the start found them */
 static int8_t power_fix;                            /* fm1_power_stock(): 1 the DC-DC turned on, 0 it was on */
 static uint32_t clock_boot[6];                      /* the clock's registers as the boot loader left them (fm1_clock_read) */
@@ -1652,9 +1652,12 @@ static void fm1_main(void)
         power_fix = (int8_t)fm1_power_stock();      /* the rest of M-VAVE's power setup: the 1.3 V supply on its DC-DC,
                                                      * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
         fm1_clock_read(clock_boot);
-        clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
+        if (!fm1_clock_is_stock()) {                /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h): PLL1 */
+            fm1_clock_pll1((CLK_STOCK_PLL1 & 0xFFFu) + 2u);   /* times 270, as fm1_clock_stock sets it, by the function the */
+            clock_fix = fm1_clock_is_stock() ? 1 : -1;        /* other clocks need too (one in the RAM, not two) */
+        }
         {
-            uint32_t id = FL_FAR(fl_jedec_ram)();
+            uint32_t id = jedec_once();
             flash_ok = FM1B_FLASH_JEDEC_OK(id);     /* a known 1 MiB part, else RAM only */
 #if FM1B_LCD_PANEL && LCD_BAUD_NEWER != LCD_BAUD
             if (id == 0xB36014u)                    /* the UC25HQ80: a newer FM-1, its panel at LCD_BAUD_NEWER */
@@ -1663,7 +1666,7 @@ static void fm1_main(void)
         }
 #if FM1B_WIFI || FM1B_BLE || defined(FELUCCA_USB_SERIAL_FN)
         if (flash_ok)
-            FL_FAR(fl_uid_ram)(flash_uid);
+            uid_once(flash_uid);
 #endif
         irq_restore(f);
         if (flash_ok) {
@@ -2033,8 +2036,9 @@ void fm1_cstart(void)
         *d = 0;
 #if FM1B_CACHE_RAM
     fm1_cache_ram_init(FM1B_CACHE_RAM);             /* data-cache ways as RAM (felucca-bsp's fm1_cache_ram.h): its RAM
-                                                     * code is in place now, the interrupts still off, the second core
-                                                     * held; tested before anything uses it (plat_cache_ram) */
+                                                     * code copied in for it (ram_once.h), the guard not on yet, the
+                                                     * interrupts still off, the second core held; tested before
+                                                     * anything uses it (plat_cache_ram) */
 #endif
     fm1_mailbox_clear();
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
