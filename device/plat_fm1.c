@@ -771,7 +771,11 @@ uint32_t plat_cpu_khz(void) { return fm1_clock_khz(); }   /* (PLL1 24 / 12 * mul
 uint32_t plat_xruns(void) { return audio_xruns; }
 _Static_assert(PLAT_TICKS_PER_US == FM1_TICKS_PER_US, "plat_ticks24 is TIMER4's count");
 uint32_t plat_ticks24(void) { return fm1_ticks(); }
-void plat_code_window(const void *end) { fm1_guard_pc_extend((uint32_t)(uintptr_t)end); }
+void plat_code_window(const void *end)
+{
+    code_window_end = (uint32_t)(uintptr_t)end;      /* (for ram_once_close) */
+    fm1_guard_pc_extend(code_window_end);
+}
 uint32_t plat_core(void) { return fm1_cnum(); }
 /* the cache RAM (plat.h; felucca-bsp's fm1_cache_ram.h, set and tested in fm1_cstart): the ways less what .cache_ram
  * holds (device/app.ld), 0 without the test passed */
