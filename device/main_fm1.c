@@ -1532,7 +1532,10 @@ static void splash(void)                           /* the app's (APP_SPLASH), or
  * be loaded: the firmware starts, and mapp_reply says it was silent. */
 #define MAPP_AT 0x01C30000u
 #define MAPP_TOP 0x01C74000u                        /* (_guard0: the stacks from there up, in use while it loads) */
-#define MAPP_SP 0x01C0A000u                         /* the caller's stack an app returns on: the firmware's .data, done with */
+#define MAPP_SP 0x01C0B000u                         /* the caller's stack an app returns on: the firmware's .data and .bss, done with.
+                                                     * Past the RAM code (the way back is in it: mapp_load, tools/build.py check
+                                                     * it), below 0x01C16800: from there an app may use the RAM (SPEC 11.8) */
+#define MAPP_SP_MIN 1024u                           /* (what it has at least) */
 #define MAPP_LSB 60u
 #define MAPP_GO 0x4D415050u
 static struct { uint32_t magic; char app[MAPP_APP]; } mapp_go __attribute__((section(".noinit")));
@@ -1557,7 +1560,7 @@ static int mapp_load(const char *app, uint32_t *entry)   /* 0 = loaded; entry: w
     FIL f;
     UINT n;
     uint32_t size, at;
-    if ((uint32_t)(uintptr_t)_bss_end > MAPP_AT || (uint32_t)(uintptr_t)_rt_end > MAPP_SP - 1024u)
+    if ((uint32_t)(uintptr_t)_bss_end > MAPP_AT || (uint32_t)(uintptr_t)_rt_end > MAPP_SP - MAPP_SP_MIN)
         return -1;                                  /* (this build's own memory in the way) */
     if (mapp_path(app, "BOOT.APP", path) || plat_sd_start() != 0 || f_open(&f, path, FA_READ) != FR_OK)
         return -2;
