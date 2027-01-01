@@ -1892,6 +1892,14 @@ def check(img, syms, dis, rt):
     once_errors, once_notes = ramcode.once(syms, dis)   # (the start's flash code, copied into RAM to run: ram_once.h)
     errors += once_errors
     notes += once_notes
+    if CONF.get("mapps"):                         # an m-app's stack lies past the RAM code, or none ever starts (mapp_load)
+        src = (SRC / "device" / "main_fm1.c").read_text()
+        sp, least = (int(re.search(rf"#define {n}\s+(\w+?)u\b", src).group(1), 0) for n in ("MAPP_SP", "MAPP_SP_MIN"))
+        rt_end = ramcode.symbol(syms, "_rt_end")
+        if rt_end > sp - least:
+            errors.append(f"the RAM code ends at {rt_end:#x}, {rt_end - sp + least} B too far for an m-app's stack (main_fm1.c MAPP_SP)")
+        else:
+            notes.append(f"an m-app's stack: {sp - rt_end} B past the RAM code")
     import romref                                 # nothing may call the chip ROM or use its addresses (tools/romref.py;
     for val in romref.rom_refs(dis, set(CONF.get("rom_check_skip", []))):   # rom_check_skip: a vendored function whose
         errors.append(f"reference to ROM address {val:#010x}")              # constant only looks like a ROM address)
