@@ -200,3 +200,38 @@ def check(syms, dis, allow=()):
     if in_xip:
         notes.append(f"ram_code_allow: in XIP in this build (not RAM code): {', '.join(sorted(in_xip))}")
     return errors, notes
+
+
+NUMBER = re.compile(r"(?<![\w.])-?(?:0x[0-9a-fA-F]+|\d{6,})(?![\w.])")   # (round ones the disassembler gives in hex)
+
+
+def once(syms, dis, groups=(("_rs_start", "_rs_end"), ("_re_start", "_re_end")), xip=(0x02000000, 0x02100000)):
+    """-> (errors, notes) for the RAM code left in the flash and copied into RAM to run (device/ram_once.h), between each
+    group's two symbols. It runs at another address than it was linked for, with the flash off: no call, no jump out
+    of its function, no address in the flash (its own among them)"""
+    errors, notes = [], []
+    starts, names, insns = functions(dis)
+    for lo_name, hi_name in groups:
+        lo, hi = symbol(syms, lo_name), symbol(syms, hi_name)
+        if lo is None or hi is None or hi <= lo:
+            continue
+        inside = [i for i, a in enumerate(starts) if lo <= a < hi]
+        if not inside or starts[inside[0]] != lo:
+            errors.append(f"RAM code run from a copy, {lo_name}: no function at its start ({lo:#x})")
+        for i in inside:
+            end = starts[i + 1] if i + 1 < len(starts) and starts[i + 1] < hi else hi
+            for pc, size, text in insns[i]:
+                if pc >= hi:
+                    break
+                m = DIRECT.search(text)
+                if "call" in text or INDIRECT.search(text):
+                    errors.append(f"RAM code run from a copy calls: {names[i]} at {pc:#x}: {text.strip()}")
+                elif m:
+                    t = int(m.group(2), 16) if m.group(2) else (pc + int(m.group(1)) + size) & 0xFFFFFFFF
+                    if not starts[i] <= t < end:
+                        errors.append(f"RAM code run from a copy jumps out of its function: {names[i]} at {pc:#x} -> {t:#x}")
+                elif any(xip[0] <= int(n, 16 if "x" in n else 10) & 0xFFFFFFFF < xip[1] for n in NUMBER.findall(text)):
+                    errors.append(f"RAM code run from a copy uses an address in the flash: {names[i]} at {pc:#x}: {text.strip()}")
+        notes.append(f"RAM code run from a copy past the pool ({lo_name}): {hi - lo} B, "
+                     f"{', '.join(names[i] for i in inside)}; it calls nothing and names no address in the flash")
+    return errors, notes
