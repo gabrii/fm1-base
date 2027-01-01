@@ -12,7 +12,8 @@
  *   .data .bss
  *   .pool      big zero-initialised buffers (FX lines, canvases), section .pool
  *   free       _pool_end .. _sram_end: what nothing is linked into (an app's own use, past the spare). RAM code that
- *              only a start runs (.ram_text_start, 1.2 KB) lies in the flash and is copied here to run (ram_once.h)
+ *              only a start or an update runs (.ram_text_start, .ram_text_erase) lies in the flash and is copied here to
+ *              run (ram_once.h)
  * crt0 (felucca-bsp) saves the boot probe's words at 0x01C07F00.. before the start-up copies and zeroes the region:
  * they are written over there (nothing in fm1-base reads them).
  * STACKS with 256-byte guard bands; NOINIT survives resets and UBOOT entry.
@@ -41,6 +42,7 @@ SECTIONS
                 .ble_rf_code .bt_rf_code .hci_interface_code .vendor_manager_code .device_manager_code)
               *(.*_const)
               . = ALIGN(4); _rs_start = .; KEEP(*(.ram_text_start)) . = ALIGN(4); _rs_end = .;
+              _re_start = .; KEEP(*(.ram_text_erase)) . = ALIGN(4); _re_end = .;
               . = ALIGN(4); _etext = .; } > XIP
     /* .c1_text: an app's second core's RAM loop (tools/build.py), copied and guarded with the rest; .app_ram: the
      * app's own RAM code (plat.h PLAT_RAM_CODE), the same, calling only RAM code (tools/ramcode.py checks) */
@@ -68,5 +70,6 @@ SECTIONS
     _sram_start = ORIGIN(SRAM); _sram_end = ORIGIN(SRAM) + LENGTH(SRAM);
     ASSERT(_sram_end == _guard0, "app_packed.ld: SRAM must end at the stacks' first guard band")
     ASSERT(_pool_end + (_rs_end - _rs_start) <= _sram_end, "app_packed.ld: no room past the pool for the start's RAM code (ram_once.h)")
+    ASSERT(_pool_end + (_re_end - _re_start) <= _sram_end, "app_packed.ld: no room past the pool for the update's RAM code (ram_once.h)")
     /DISCARD/ : { *(.comment) *(.note*) }
 }

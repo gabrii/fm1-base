@@ -205,7 +205,7 @@ def check(syms, dis, allow=()):
 NUMBER = re.compile(r"(?<![\w.])-?(?:0x[0-9a-fA-F]+|\d{6,})(?![\w.])")   # (round ones the disassembler gives in hex)
 
 
-def once(syms, dis, groups=(("_rs_start", "_rs_end"),), xip=(0x02000000, 0x02100000)):
+def once(syms, dis, groups=(("_rs_start", "_rs_end"), ("_re_start", "_re_end")), xip=(0x02000000, 0x02100000)):
     """-> (errors, notes) for the RAM code left in the flash and copied into RAM to run (device/ram_once.h), between each
     group's two symbols. It runs at another address than it was linked for, with the flash off: no call, no jump out
     of its function, no address in the flash (its own among them)"""
