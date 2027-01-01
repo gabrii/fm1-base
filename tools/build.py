@@ -1872,6 +1872,9 @@ def check(img, syms, dis, rt):
     ar_errors, ar_notes = ramcode.check(syms, dis, CONF.get("ram_code_allow", []))
     errors += ar_errors
     notes += ar_notes
+    once_errors, once_notes = ramcode.once(syms, dis)   # (the start's flash code, copied into RAM to run: ram_once.h)
+    errors += once_errors
+    notes += once_notes
     import romref                                 # nothing may call the chip ROM or use its addresses (tools/romref.py;
     for val in romref.rom_refs(dis, set(CONF.get("rom_check_skip", []))):   # rom_check_skip: a vendored function whose
         errors.append(f"reference to ROM address {val:#010x}")              # constant only looks like a ROM address)
