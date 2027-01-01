@@ -522,7 +522,9 @@ static void ota_commit(const uint8_t *parm)
     fm1_enter_update(parm);
 }
 
+#ifndef ANN_NAME                  /* (app.h may give a name of its own here) */
 #define ANN_NAME APP_NAME " " APP_VERSION
+#endif
 #define ANN_DATA PLAT_POOL
 #include "ann_words.h"            /* the link to the app's words file (tools/gen_words.py, from the app's words.tsv) */
 #include "announce.c"             /* the screen as text for a screen reader (fm1-reader) */
