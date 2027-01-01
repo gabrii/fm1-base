@@ -45,10 +45,11 @@ ok(order == [".ram_text", ".data", ".bss", ".pool"], f"packed in order: RAM code
 ok(re.search(r"\.ram_text\s*:\s*\{\s*_rt_start = \.;", APP) and "_rt_end = .; } > SRAM AT > XIP" in APP,
    "the RAM code run is _rt_start.._rt_end (the guard's PC window), loaded from XIP")
 ok("ASSERT(_sram_end == _guard0" in APP, "the link fails if SRAM no longer ends at the stacks")
-ok("_rs_start = .; KEEP(*(.ram_text_start)) . = ALIGN(4); _rs_end = .;" in APP[:APP.index("} > XIP")]
-   and "ASSERT(_pool_end + (_rs_end - _rs_start) <= _sram_end" in APP,
-   "the start's RAM code in the flash (device/ram_once.h), its copy's room past the pool checked")
-ok(all("ram_text_start" not in s and "*(.ram_text*)" in s for s in (FIXED, WIFI)), "app.ld, app_wifi.ld: it stays in .ram_text")
+for what, sec, a, b in (("start", ".ram_text_start", "_rs_start", "_rs_end"), ("update", ".ram_text_erase", "_re_start", "_re_end")):
+    ok(f"{a} = .; KEEP(*({sec})) . = ALIGN(4); {b} = .;" in APP[:APP.index("} > XIP")]
+       and f"ASSERT(_pool_end + ({b} - {a}) <= _sram_end" in APP,
+       f"the {what}'s RAM code in the flash (device/ram_once.h), its copy's room past the pool checked")
+ok(all("ram_text_start" not in s and "ram_text_erase" not in s and "*(.ram_text*)" in s for s in (FIXED, WIFI)), "app.ld, app_wifi.ld: it stays in .ram_text")
 
 f = build.memory_regions(FIXED)
 ok(sorted(f) == ["CACHE", "NOINIT", "POOL", "RAM", "RAMTEXT", "XIP"] and f["RAMTEXT"] == (0x01C00000, 0x8000)

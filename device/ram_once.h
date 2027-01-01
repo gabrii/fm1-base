@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Charles Vestal */
 /* RAM code that only a start runs, with the flash or its cache off (the flash's ID, the part's ID, the cache's ways:
- * 1.2 KB), kept out of the RAM: device/app_packed.ld leaves it in the flash, _rs_start.._rs_end. To run a function of it,
- * ram_once copies the group into the SRAM past the pool, where nothing is linked (the link fails if it does not fit),
- * and gives the function's address in the copy. The functions call nothing and name no address in the flash, their own
- * included (tools/ramcode.py checks it on every build), so they run where they are put. With the other linker scripts
- * they stay in .ram_text: no group (the symbols are weak), and the function is called where it is.
+ * 1.2 KB), and what only an update and a restore run (a sector's erase in one go: 1 KB), kept out of the RAM:
+ * device/app_packed.ld leaves it in the flash, in two groups, _rs_start.._rs_end and _re_start.._re_end. To run a function
+ * of one, ram_once copies the group into the SRAM past the pool, where nothing is linked (the link fails if it does not
+ * fit), and gives the function's address in the copy. The functions call nothing and name no address in the
+ * flash, their own included (tools/ramcode.py checks it on every build), so they run where they are put. With the other
+ * linker scripts they stay in .ram_text: no group (the symbols are weak), and the function is called where it is.
  *
  * The guard lets code run in the flash and .ram_text only: ram_once_open lets it run up to the SRAM's end, and
  * ram_once_close puts the limit back. Interrupts off from before the copy until the function is back. */
 #pragma once
 extern uint32_t _rs_start[] __attribute__((weak)), _rs_end[] __attribute__((weak));
+extern uint32_t _re_start[] __attribute__((weak)), _re_end[] __attribute__((weak));
 extern uint32_t _sram_end[] __attribute__((weak));
 extern uint32_t _pool_end[];
 
@@ -37,6 +39,7 @@ static void ram_once_close(void)
         fm1_guard_pc_extend(code_window_end ? code_window_end : (uint32_t)(uintptr_t)_rt_end);
 }
 #define RAM_START(fn) ((__typeof__(&fn))ram_once((void *)&fn, _rs_start, _rs_end))
+#define RAM_ERASE(fn) ((__typeof__(&fn))ram_once((void *)&fn, _re_start, _re_end))
 
 /* The functions are felucca-bsp's, each taken whole into one of a group's section: its own is then not called, and, with
  * unity.c's RAMFN (no `used`), not built. JieLi's compiler can not do that: there they stay in .ram_text */
@@ -48,11 +51,15 @@ RAM_ONCE_FN(".ram_text_start") uint32_t once_jedec_ram(void) { [[clang::always_i
 #ifdef FL_UID
 RAM_ONCE_FN(".ram_text_start") int once_uid_ram(uint8_t *dst) { [[clang::always_inline]] return fl_uid_ram(dst); }
 #endif
+RAM_ONCE_FN(".ram_text_erase") int once_erase4k_ram(uint32_t off, uint32_t *took_us)
+{
+    [[clang::always_inline]] return fl_erase4k_ram(off, took_us);
+}
 #pragma clang diagnostic pop
 #else
-#define RAM_ONCE_FN(section_) static __attribute__((section(".ram_text"), noinline))
 #define once_jedec_ram fl_jedec_ram
 #define once_uid_ram fl_uid_ram
+#define once_erase4k_ram fl_erase4k_ram
 #endif
 
 static uint32_t jedec_once(void)
@@ -73,3 +80,16 @@ static int uid_once(uint8_t *dst)
     return rc;
 }
 #endif
+/* felucca-bsp's fl_erase4k (fm1_flash_api.h), its RAM code run from a copy */
+static int fl_erase4k(uint32_t off, uint32_t *took_us)
+{
+    uint32_t f = irq_save();
+    int rc;
+    FM1_FLASH_ENTER();
+    ram_once_open();
+    rc = RAM_ERASE(once_erase4k_ram)(off, took_us);
+    ram_once_close();
+    FM1_FLASH_LEAVE();
+    irq_restore(f);
+    return rc;
+}

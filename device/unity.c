@@ -166,10 +166,12 @@ static void cpu2_flash_wait(void);               /* (cpu2.c: the XIP goes off in
 static void erase_gap(void);                     /* (between an erase's windows: plat_erase_gap's) */
 #define FLS_GAP_HOOK() erase_gap()
 #endif
-/* felucca-bsp's RAM code, but without `used`: what nothing calls is not built (ram_once.h has the start's in a group of its
- * own) */
+/* felucca-bsp's RAM code, but without `used`: what nothing calls is not built (ram_once.h has the start's and the update's
+ * in groups of their own, and fl_erase4k with them: the one here goes by another name) */
 #define RAMFN __attribute__((section(".ram_text"), noinline))
+#define fl_erase4k(off, took_us) fl_erase4k_bsp(off, took_us)
 #include "fm1_flash.h"
+#undef fl_erase4k
 #include "ram_once.h"
 #include "fm1_xip.h"
 #include "fm1_perf.h"
