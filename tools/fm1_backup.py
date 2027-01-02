@@ -342,7 +342,7 @@ def serve(link, image, out, kind=ANY):
             return 0 if addr == OK_ADDR else (addr & 0xFFFF) or 99
         again = sel
         if n > I.MAXDATA or addr >= len(image):
-            raise I.InstallError("badreq", f"the FM-1 asked for {addr:#x}+{n}, outside the backup")
+            raise I.InstallError("badreq", f"the FM-1 asked for {addr:#x}+{n}, outside the backup" + (f": {partly}" if again else ""))
         data = image[addr:addr + n]
         if not link.send(I.response(addr, data + bytes(n - len(data)), fl)):
             raise I.InstallError("lost", "the FM-1 was disconnected" + (f": {partly}" if again else ""))

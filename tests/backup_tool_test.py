@@ -122,6 +122,9 @@ class FakeFM1:
             return
         if self.late:                              # rs_rewrite: no room to stage, so erased, then fetched again
             self.image = None
+            if self.late == "outside":
+                yield (len(got), 8)
+                return
             yield (16, 8)
             yield (B.FAIL_ADDR | 8, 8)
             return
@@ -269,8 +272,9 @@ def main(img_path):
        "the FM-1 stops asking: exit 4, nothing changed")
     dev = FakeFM1(other, answer=False)
     run(["restore", path, "--yes"], dev)
-    for what, k, code in (("stops asking", {"stall_after": dev.reads - 1}, I.EXIT["stopped"]), ("fails", {}, 1)):
-        dev, err = FakeFM1(other, late=True, **k), io.StringIO()
+    for what, k, code in (("stops asking", {"stall_after": dev.reads - 1}, I.EXIT["stopped"]), ("fails", {}, 1),
+                          ("asks outside the file", {"late": "outside"}, I.EXIT["badreq"])):
+        dev, err = FakeFM1(other, **{"late": True, **k}), io.StringIO()
         with contextlib.redirect_stderr(err):
             rc = run(["restore", path, "--yes"], dev)
         ok(rc == code and dev.image is None and "only a part" in err.getvalue() and "othing changed" not in err.getvalue(),

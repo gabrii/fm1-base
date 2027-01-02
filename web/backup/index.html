@@ -469,7 +469,10 @@ const PB = (() => {
         return r.addr === OK_ADDR ? 0 : (r.addr & 0xFFFF) || 99;
       }
       again = sel;
-      if (r.len > MAXDATA || r.addr >= image.length) throw fail("badreq", `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}). Nothing changed.`);
+      if (r.len > MAXDATA || r.addr >= image.length) {
+        const what = `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}).`;
+        throw again ? partly("badreq", what) : fail("badreq", `${what} Nothing changed.`);
+      }
       const data = Array.from(image.subarray(r.addr, r.addr + r.len));
       while (data.length < r.len) data.push(0);
       if (!link.send(response(r.addr, data, r.fl))) throw again ? partly("lost", "The FM-1 was disconnected.") : fail("lost", "The FM-1 was disconnected. Nothing changed.");
