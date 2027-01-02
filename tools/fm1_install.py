@@ -18,6 +18,8 @@ only for the sectors that differ, 4 KiB at a time (a cut-off install resumes:
 what was written is skipped). A loader that does not answer within 0.5 s
 gets the classic protocol, unchanged; --classic never asks, nor does a
 package without a Felucca loader (M-VAVE's firmware: M-VAVE's loader).
+Before that the loader is asked where it ends (loader_ends): it writes only
+up to there, whatever package it's given.
 
   fm1_install.py PACKAGE.fwsc [--port NAME] [--yes] [--force] [--classic]
   fm1_install.py --info [--port NAME]
@@ -29,7 +31,8 @@ fm1-base firmware gives (tools/fm1ports.py). Needs mido with python-rtmidi.
 
 Exit codes: 0 done, 1 cancelled or other error, 2 bad arguments or package,
 3 FM-1 not found, 4 connection lost or the device stopped, 5 timeout (no
-loader / no restart), 6 wrong model, or another identity after the install.
+loader / no restart), 6 wrong model, an FM-1 that waits for another package
+(an earlier install, cut off), or another identity after the install.
 """
 import argparse
 import binascii
@@ -58,14 +61,20 @@ MAXDATA = 512
 # of the sector table at TABLE + flash.bin's offset (per 4 KiB sector of flash.bin: CRC16 and CRC-32, little-endian)
 FAST_CMD, CHECK_CMD = 0x31, 0x32
 FAST_CHUNK = 4096
+APP_SECTOR = 4                                  # flash.bin's first sector of the app area (0x4000), which the loader writes
 TABLE, TABLE_END = 0xD0000000, 0xE0000000
+HEAD = 0x400                                    # the UFW header and its list of parts, as the loader reads them
 BLOCKS, BLK, KEEP = 20, 0x30, 0x2F
 LOADER_MARK = b"FELUCCA-LOADER-1"
 
 # seconds; the tests shorten them
 DELAY = {"open": 0.3, "start": 2.0, "start_fast": 0.05, "fast_hello": 0.5, "reply": 0.01, "loader": 3.0, "reboot": 3.0,
          "retry": 1.0, "poll": 1.0, "hs": 1.0, "hs_full": 0.6, "idle_check": 8.0, "idle_write": 180.0,
-         "wait_loader": 30.0, "wait_reboot": 40.0, "hello": fm1ports.TIMEOUT}
+         "wait_loader": 30.0, "wait_reboot": 40.0, "give_up": 1.0, "hello": fm1ports.TIMEOUT,
+         "ask": 1.0, "ask_began": 2.5, "ask_silent": 6.0, "ask_all": 25.0}   # (loader_ends)
+
+# the update loaders of M-VAVE's own firmware, the stock one's and the Open one's (web/fm1ota.js IS_MVAVE_LOADER)
+MVAVE_LOADER_RE = re.compile(r"ota-FM-1_0\d\d|ota-FM1C_[0-9a-f]+", re.I)
 
 # M-VAVE's FM1 Open firmware (V10, 2026-10): its updater takes only a package it has been told about
 # first (cmd 49 reads its state, cmd 50 arms it with the image length and the package's SHA-256); then
@@ -81,7 +90,7 @@ def is_stock(product):
     return re.fullmatch(r"FM-1_0\d\d", product) is not None and product != "FM-1_099"
 
 EXIT = {"usage": 2, "badpkg": 2, "notfound": 3, "model": 6, "open": 6, "lost": 4, "stopped": 4, "badreq": 4,
-        "noloader": 5, "noreturn": 5, "mismatch": 6}
+        "noloader": 5, "noreturn": 5, "mismatch": 6, "unfinished": 6}
 
 
 class InstallError(Exception):
@@ -297,6 +306,95 @@ def sector_table(image, off, n):
     return bytes(out)
 
 
+def cipher(b):
+    """the UFW header's and its list's cipher, both ways (chip/ota.c ota_jl_enc)"""
+    out, k = bytearray(b), 0xFFFF
+    for i in range(len(out)):
+        out[i] ^= k & 0xFF
+        k = ((k << 1) ^ (0x1021 if k & 0x8000 else 0)) & 0xFFFF
+    return bytes(out)
+
+
+def firmware_of(image):
+    """flash.bin's (offset, length) in the image, or None"""
+    n = int.from_bytes(cipher(image[:0x40])[8:10], "little")
+    for i in range(min(n, 11)):
+        e = cipher(image[0x40 + i * 0x50:0x90 + i * 0x50])
+        if len(e) == 0x50 and not any(e[:2]):
+            return int.from_bytes(e[8:12], "little"), int.from_bytes(e[12:16], "little")
+    return None
+
+
+def question_head(image, off, end):
+    """the header of a package with a firmware at off that ends at end, and a CRC16 that isn't that firmware's: a
+    question (loader_ends), never an install"""
+    part = cipher(bytes(4) + (crc16(image[off:off + end]) ^ 1).to_bytes(4, "little") + off.to_bytes(4, "little") +
+                  end.to_bytes(4, "little") + bytes(0x40))
+    h = crc16(part).to_bytes(2, "little") + (off + end).to_bytes(4, "little") + b"\1" + bytes(0x37)
+    return (cipher(crc16(h).to_bytes(2, "little") + h) + part).ljust(HEAD, b"\0")
+
+
+def loader_ends(link, image):
+    """where the loader ends against this package's firmware, asked with nothing erased or written: "below" it (it
+    would cut it short), "here", "above" (it refuses it), or None when it can't be told. "kept": it's still in a fast
+    install from before an unplugged cable, and goes on with it; each sector is checked against the table it has, so
+    another package's makes it give up.
+    A loader reads the header and gives up when the firmware in it is shorter than its own; else it asks for the first
+    bytes of the app area, and gives up when they are no app's head for its chip. Before that it erases nothing, and
+    more it never gets here. The first question is a firmware one sector shorter than this one, the second one as long.
+    That it gave up shows when it begins with the next upgrade command (a flag in every loader, heard during an install
+    too). A message that was lost is asked for again after 5 s instead: a beginning that late isn't an answer"""
+    off, size = firmware_of(image) or (0, 0)
+    first = APP_SECTOR * FAST_CHUNK
+    if off < HEAD or size % FAST_CHUNK or size <= first or off + size > len(image):
+        return None
+    heads = [question_head(image, off, end) for end in (size - FAST_CHUNK, size)]
+    until = time.monotonic() + DELAY["ask_all"]  # (an install that was cut off just now may ask for 15 s)
+    k, read, heard = -1, 0, time.monotonic()     # the question, when its header was sent whole (0: not yet)
+
+    def answer(data):
+        time.sleep(DELAY["reply"])
+        link.send(response(addr, data, fl))
+
+    link.drain()
+    link.send(UPGRADE)
+    while time.monotonic() < until and not link.lost:
+        pkt = link.read(DELAY["ask"])
+        if pkt is None:
+            if time.monotonic() - heard > DELAY["ask_silent"]:
+                return None
+            link.send(UPGRADE)
+            continue
+        heard = time.monotonic()
+        r = parse_request(pkt)
+        if not r:
+            continue
+        fl, addr, n = r
+        if addr >= TABLE_END:                    # all written already, and its last question: serve has the answer
+            return None
+        if addr == 0:
+            k = k + 1 if read and heard - read < DELAY["ask_began"] else 0 if read else max(k, 0)
+            read = 0
+            if k == len(heads):
+                answer(bytes(n))
+                return "above"
+        if addr == off + first and n == 32:
+            answer(b"\x55" * n)                  # (no head, whatever the chip's key)
+            if read:
+                return "here" if k else "below"
+            k = -1
+        elif k >= 0 and addr + n <= HEAD:
+            answer(heads[k][addr:addr + n])
+            if addr + n == HEAD and not read:
+                read = time.monotonic()
+                if not k:
+                    link.send(UPGRADE)           # (the next question; after the last one only if it stays silent)
+        elif n == FAST_CHUNK and addr + n <= len(image):
+            answer(image[addr:addr + n])
+            return "kept"
+    return None
+
+
 def query(link, cmd, payload=b""):
     """send a command, -> the payload of its reply, or None"""
     link.drain()
@@ -501,12 +599,32 @@ class Updater:
                 return True
         return False
 
+    def give_up(self, link):
+        """an install left: what the loader still asks is answered with zeros, which its checks refuse, and it gives the
+        install up with nothing more written. Left alone it would ask for 15 s more"""
+        while (pkt := link.read(DELAY["give_up"])) is not None:
+            if r := parse_request(pkt):
+                if r[1] >= TABLE_END:
+                    return
+                link.send(response(r[1], bytes(r[2]), r[0]))
+
     def write(self, ota, image, step, classic=False):
-        """step 2: the loader reads and writes the package (the fast install when it says yes), then restarts"""
+        """step 2: the loader reads and writes the package (the fast install when it says yes), then restarts.
+        A loader writes up to where its own package's app area ends, whatever package it is given: a longer one is cut
+        short and doesn't start, with no loader left; a shorter one is refused without a word. One found waiting may be
+        another package's, and another FM-1's can turn up while this one restarts. So each is asked first (loader_ends;
+        not M-VAVE's, which isn't known to give up), and nothing is written when it's another's. When it couldn't be
+        told, the fast install's cmd 0x32 still says how many sectors the loader writes: stopped there, a few are
+        written, and the package it waits for writes them again. A fast install it kept and then gives up was another
+        package's too: stopped before the classic one that follows"""
         step("write", 0)
-        fast = not classic and self.fast_hello(ota.link)
-        step("mode", "fast" if fast else "classic")
+        fast = kept = False
         bar = {"pct": 0, "off": None, "n": 0}
+
+        def unfinished(why):
+            return InstallError("unfinished", "the FM-1 still waits for the rest of another install, and this package "
+                                f"can't finish it ({why}), so this install was stopped. Finish the other one first, "
+                                "with the package it was begun with; then you can install this one")
 
         def show(pct):                                  # the bar never goes back
             if pct > bar["pct"]:
@@ -514,6 +632,8 @@ class Updater:
                 step("write", pct)
 
         def read(k, addr, n):
+            if kept and addr == 0:
+                raise InstallError("stopped", "the loader gave up the install it was in. Run the install again")
             if TABLE <= addr < TABLE_END:               # the table: flash.bin's offset and its sectors
                 bar["off"], bar["n"] = addr - TABLE, n // 6
             elif bar["off"] is not None:                # a sector of the fast install
@@ -523,14 +643,31 @@ class Updater:
                 step("write", min(99, (addr + n) * 100 // len(image)))
 
         def checked(k, n):                              # cmd 0x32: the app area's sectors compared, kept or written
+            if bar["n"] and n != bar["n"] - APP_SECTOR:
+                raise unfinished(f"the loader writes {n} sectors, it has {bar['n'] - APP_SECTOR}")
             if n:
                 show(min(99, k * 100 // n))
 
-        ota.link.send(UPGRADE)
-        time.sleep(DELAY["start_fast" if fast else "start"])
-        served, finished, lost = self.serve(ota.link, image, FINISH_WRITE, DELAY["idle_write"], read,
-                                            loader=True, fast=fast, checked=checked)
-        ota.link.close()
+        try:
+            ends = None if MVAVE_LOADER_RE.fullmatch(ota.id.text) else loader_ends(ota.link, image)
+            kept = ends == "kept"
+            if ends in ("below", "above"):
+                raise unfinished(f"the loader ends {ends} it; nothing was written")
+            if ends == "here":
+                time.sleep(0.02)                        # (it takes one message at a time)
+            fast = kept or (not classic and self.fast_hello(ota.link))
+            step("mode", "fast" if fast else "classic")
+            if not kept:
+                ota.link.send(UPGRADE)
+                time.sleep(DELAY["start_fast" if fast else "start"])
+            served, finished, lost = self.serve(ota.link, image, FINISH_WRITE, DELAY["idle_write"], read,
+                                                loader=True, fast=fast, checked=checked)
+        except InstallError as e:
+            if fast or e.code == "unfinished":
+                self.give_up(ota.link)
+            raise
+        finally:
+            ota.link.close()
         if not finished:
             raise InstallError("lost" if lost else "stopped",
                                f"the loader {'was disconnected' if lost else 'stopped answering'} after "

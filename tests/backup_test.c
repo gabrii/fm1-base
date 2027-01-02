@@ -841,7 +841,9 @@ int main(int argc, char **argv)
     fetch_left = -1;
     snap(&now);
 #if defined APP_STORE_POOL && defined BACKUP_TEST_NOROOM
-    check("pool without room to stage (rs_late): the host gone after SEL: RS_E_FETCH, then restoring again finishes it",
+    check("pool without room to stage (rs_late): the host gone after SEL: neither what was there nor the backup",
+          rc == RS_E_FETCH && !same(&now, &set_b) && !same(&now, &set_a));
+    check("... restoring again finishes it",
           rc == RS_E_FETCH && restore() == 0 && (snap(&now), same(&now, &set_a)));
 #else
     check("the host gone right after SEL: restored all the same, from the staged copies (nothing fetched after SEL)",
