@@ -124,6 +124,10 @@ run storage sh -c "$CC -O2 -w -o $OUT/storage_test tests/storage_test.c && $OUT/
 run storage-bounce sh -c "$CC -O2 -w -DAPP_STORE_BOUNCE=1 -o $OUT/storage_bounce_test tests/storage_test.c && \
     $OUT/storage_bounce_test > $OUT/storage_bounce.txt && $OUT/storage_test > $OUT/storage_plain.txt && \
     cmp $OUT/storage_plain.txt $OUT/storage_bounce.txt"
+# the calibration (device/panel.c) on storage.c over a simulated flash: kept, and what an app keeps behind it too, with the
+# power cut after every step
+run panel sh -c "$CC -std=c11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Iinclude -o $OUT/panel_test tests/panel_test.c && \
+    $OUT/panel_test"
 # the SD card (device/sd.c) against a modelled card in SPI mode (tests/sd_card_model.h), FatFs on top (lib/sd_fs.c):
 # card kinds, sectors, a file system made and read back, the clock's steps, DMA refused, damaged blocks, no card; its
 # FAT32 image read back with mtools when they're here. Then the SD example in the simulator on that image

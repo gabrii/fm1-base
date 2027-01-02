@@ -896,7 +896,12 @@ int plat_store_room(void);
  * The objects are the app's (app.h): an enum that includes OBJ_PANEL (the panel calibration, the platform's) and
  * ends with OBJ_NOBJ, and APP_STORE_MAP, each object's flash offset: two 4 KiB sectors (A/B) from there, inside the
  * data area (0x97000..0xDFFFF) or Felucca's settings sector pair at 0xFC000. An object's number is written in its
- * record, so an app keeps its numbering from one release to the next. */
+ * record, so an app keeps its numbering from one release to the next.
+ * OBJ_PANEL's first PLAT_PANEL_LEN bytes are the platform's (device/panel.c). An app may keep something of this FM-1's
+ * behind them, which a calibration leaves as it is: PLAT_PANEL_MAX bytes in all at most. It saves the object whole, with
+ * the first bytes as it loaded them (zeros if there were none: no calibration). */
+#define PLAT_PANEL_LEN 32u
+#define PLAT_PANEL_MAX 256u
 
 /* The companion's files (fm1.toml companion = true, app.h APP_FILES: docs/COMPANION.md): what app_file says of file i.
  * kind PLAT_FK_*, flags PLAT_FF_* (PLAYING: written and deleted while the app is busy too); size its bytes now (0:

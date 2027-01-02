@@ -17,6 +17,7 @@ typedef struct {
     int8_t dir[NE];              /* +1 / -1 so that clockwise is + */
 } panel_t;
 panel_t panel __attribute__((section(".noinit")));
+_Static_assert(sizeof panel == PLAT_PANEL_LEN, "what an app keeps in OBJ_PANEL starts behind it (plat.h)");
 
 static const panel_t PANEL_DEFAULT = {
     PANEL_MAGIC,
@@ -42,6 +43,19 @@ static void panel_init(void)
         panel = p;
     if (!panel_valid(&panel))
         panel = PANEL_DEFAULT;
+}
+
+/* the table into the flash, over the first bytes of what is there: an app may keep something of its own behind it (plat.h
+ * PLAT_PANEL_MAX), which stays as it is */
+static int panel_save(void)
+{
+    union {
+        panel_t p;
+        uint8_t b[PLAT_PANEL_MAX];
+    } o;
+    const int n = plat_store_load(OBJ_PANEL, &o, sizeof o);
+    o.p = panel;
+    return plat_store_save(OBJ_PANEL, &o, n > (int)sizeof o.p ? (uint32_t)n : sizeof o.p);
 }
 
 #define SETUP_IDLE_MS 30000u
@@ -101,7 +115,7 @@ static void panel_setup(void)
         fm1_enc_take(e);
     }
     panel.magic = PANEL_MAGIC;
-    plat_store_save(OBJ_PANEL, &panel, sizeof panel);
+    panel_save();
     lcd_fill(0, 0, 240, 240, C_BLACK);
     return;
 timeout:
