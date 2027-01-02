@@ -8,9 +8,9 @@ or WiFi libraries. A firmware that keeps its licence needs none of this.
 
 - Felucca is GPL-3.0-only, and stays so: github.com/hugelton/Felucca.
 - Leo Kuroshita approved his Felucca code in felucca-bsp and fm1-base under MPL-2.0, with his name in the credits:
-  https://github.com/hugelton/felucca-bsp/issues/4
+  https://github.com/tidelands/fm1-bsp/issues/4
 - keremimo agreed for his part of `usb.c` (MIDI clock and transport sync, the TRS ring fix):
-  https://github.com/hugelton/felucca-bsp/pull/3
+  https://github.com/tidelands/fm1-bsp/pull/3
 - felucca-bsp's `LICENSING.md`, "Forks of Felucca": a fork does not become MPL-2.0 by using felucca-bsp; start a new
   project and import it.
 
