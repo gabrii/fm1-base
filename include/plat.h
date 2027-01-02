@@ -709,6 +709,20 @@ int plat_sysex_send(const uint8_t *frame, uint32_t n);   /* 0 = queued whole; -1
 uint32_t plat_sysex_room(void);        /* the bytes of SysEx the ring takes now without a wait: 0 with no computer, the
                                         * bus asleep, or a send under way. A send that must never wait checks it */
 uint32_t plat_sysex_queued(void);      /* the bytes still in the ring, not yet read (0: all out) */
+/* (fm1.toml ble_sysex, with ble_stack = "own" and APP_SYSEX) the computer's SysEx on its Bluetooth MIDI link comes to
+ * app_sysex too, 240 bytes between F0 and F7 at most (device/ble_sysex.h), and what plat_sysex_send sends during that
+ * app_sysex goes back over the link: one frame, of any length up to 65,535 bytes, read by the radio from the app's own
+ * buffer as it goes. So that buffer must stay as it is until the next app_sysex, which the main loop holds until the
+ * answer is out (1 s at most). -1: none sent (the link gone, or the computer not listening, or one still going).
+ * plat_sysex_ble: 1 while app_sysex has a frame that came over Bluetooth. An answer made later than its frame:
+ * plat_sysex_to_ble(1), the send, plat_sysex_to_ble(0), where plat_sysex_ble said 1 for that frame */
+#if FM1B_BLE_SYSEX || (FM1B_BLE_REMOTE && !defined PLAT_HOST)
+int plat_sysex_ble(void);
+void plat_sysex_to_ble(int on);
+#else                                  /* (without it: every frame is USB's) */
+static inline int plat_sysex_ble(void) { return 0; }
+static inline void plat_sysex_to_ble(int on) { (void)on; }
+#endif
 /* from app_sysex_byte (APP_SYSEX_BYTE, below), inside a frame: the rest of it is the app's, read byte by byte there, and
  * it is not queued for the main loop (no app_sysex for it). The main loop takes one frame a pass, so with a screen
  * drawn every pass many small frames fill that queue, and the notes behind them wait too. Not for the platform's own
@@ -889,6 +903,26 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok; -
  * of n objects that finds n keeps every previous copy); -1 no pool */
 int plat_store_room(void);
 #define PLAT_STORE_MAX 3840u           /* bytes per object */
+/* several pooled objects replaced together, all or none, received in pieces (app.h APP_STORE_STAGE; needs APP_STORE_POOL
+ * and fm1.toml backup = true: device/stage.c). Each new payload goes straight into a free sector of the pool as it
+ * comes, so no RAM holds it, and nothing of it counts until the commit: until then, or after a power cut, every object
+ * is as it was. Main loop only; an erase or a commit holds it as a save does (a commit of 7 objects: up to ~20 erases),
+ * so an app starts neither while it plays. One set at a time.
+ *   int c = plat_stage_open(OBJ_A);                  once an object, then its bytes in any pieces, in any order:
+ *   plat_stage_put(c, 0, p, n); plat_stage_put(c, n, q, m);
+ *   plat_stage_commit(OBJ_A, copy, len, 3);          OBJ_A, OBJ_A + 1, OBJ_A + 2; a length 0: that object none
+ * plat_store_room() counts the sectors being filled as free, since a save (the person's, at the FM-1) that finds no
+ * other takes one: then the set is given up, and so it is when a restore begins. The next put or commit returns < 0 */
+int plat_stage_open(uint32_t obj);     /* a free sector, erased, for obj's next copy: its number; -8 none free; -2 the
+                                        * erase failed */
+int plat_stage_put(uint32_t copy, uint32_t off, const void *src, uint32_t n);   /* n bytes at off of the payload, in erased
+                                        * flash (a byte once), read back: 0; < 0 not: give the set up */
+int plat_stage_commit(uint32_t obj0, const uint8_t *copy, const uint16_t *len, uint32_t n);   /* objects obj0 .. + n - 1
+                                        * (all in APP_BACKUP_OBJS), object obj0 + k from sector copy[k], len[k] bytes: 0
+                                        * all new; 1 decided but the flash refused a write (finished at the next start;
+                                        * until then nothing pooled is saved: -7); < 0 nothing changed */
+void plat_stage_drop(int copy);        /* copy < 0: the set given up; nothing to erase. Else that sector alone (its bytes came
+                                        * wrong): the next plat_stage_open may take it again */
 /* An app may pool some objects (APP_STORE_POOL, APP_STORE_POOL_BASE / _N / _OBJ0 / _OBJN / _OLD: storage.c): those
  * share sectors instead of a pair each, and APP_STORE_MAP's entries for them are not used. APP_STORE_POOL_EMPTY(obj, p,
  * n), if the app defines it: true for an old copy that holds nothing worth a sector (a placeholder of the layout
@@ -1213,7 +1247,8 @@ int app_stats_quiet(void);
  *                   uint32_t pressed) (the top row), int app_key_led_ok(uint32_t key) (0: its column dark when read);
  *                   from the scan's interrupt. With APP_KEY_SENSE_LIT too (lib/touch.h), app_key_sample_lit is
  *                   called instead of app_key_sample: the same, and uint32_t nlit, the LEDs lit in the key's column
- *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
+ *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB (and, with fm1.toml
+ *                   ble_sysex, from the computer's Bluetooth link) the platform does not take
  *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
  *   APP_SYSEX_BYTE  void app_sysex_byte(uint8_t b)   every byte of a SysEx from USB, F0 and F7 too (realtime bytes
  *                   left out; another status inside ends the frame, unseen here), as it comes: an app's own frames longer

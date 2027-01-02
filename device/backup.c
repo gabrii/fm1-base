@@ -659,6 +659,14 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
     begun = 1;
     rs_show(0);
 #ifdef APP_STORE_POOL
+#ifdef APP_STORE_STAGE
+    st_staged = 0;                                    /* (what an app was filling for a commit of its own, stage.c: given up) */
+    if (st_stuck && rs_boot() != 1) {                 /* (one of those half done: finished first, its record is this one's) */
+        rc = RS_E_COMMIT;
+        goto out;
+    }
+    st_stuck = 0;
+#endif
     st_pool_read();                                   /* (what each sector holds: rs_stage's room) */
     rs_taken = 0;
     rs_late = 0;

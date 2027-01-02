@@ -184,16 +184,16 @@ static void erase_gap(void);                     /* (between an erase's windows:
 #endif
 #if FM1B_CACHE_RAM
 #if __clang_major__ >= 16
-/* (its code that sets the ways: in the start's group, under another name; fm1_cache_ram_init takes the name alone, this
+/* (its code that sets the ways: in the part's group, under another name; fm1_cache_ram_init takes the name alone, this
  * function, which runs the copy. JieLi's compiler leaves it in .ram_text, as it does the group's others: ram_once.h) */
 static uint32_t fm1_cache_set(uint32_t dway, uint32_t iway);
-#define FM1_CR_RAMFN __attribute__((section(".ram_text_start"), noinline, used))
+#define FM1_CR_RAMFN __attribute__((section(".ram_text_part"), noinline, used))
 #define fm1_cache_set(dway, iway) once_cache_set_ram(dway, iway)
 #endif
 #include "fm1_cache_ram.h"        /* data-cache ways as RAM (fm1.toml cache_ram_ways): plat_cache_ram */
 #if __clang_major__ >= 16
 #undef fm1_cache_set
-static uint32_t fm1_cache_set(uint32_t dway, uint32_t iway) { return RAM_START(once_cache_set_ram)(dway, iway); }
+static uint32_t fm1_cache_set(uint32_t dway, uint32_t iway) { return RAM_PART(once_cache_set_ram)(dway, iway); }
 #endif
 #endif
 
@@ -551,6 +551,15 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
 #if FM1B_BOOT_UPKR && (FM1B_BLE || FM1B_WIFI)
 #include "boot_upkr.h"            /* shared UPKR decoder (also unpacks ble_rf_prog once at radio start) */
 #endif
+#if FM1B_BLE_SYSEX
+#if !FM1B_BLE_OWN || !defined APP_SYSEX
+#error "FM1B_BLE_SYSEX (fm1.toml ble_sysex) needs the own Bluetooth stack (ble_stack = \"own\") and app.h's APP_SYSEX"
+#endif
+#include "ble_sysex.h"                /* the app's SysEx over the computer's Bluetooth link */
+#define BS_BUSY() bs_busy(fm1_ms)
+#else
+#define BS_BUSY() 0
+#endif
 #if FM1B_BLE || FM1B_WIFI
 #include "radio.c"                /* the shim's platform, a radio's start; Bluetooth MIDI (FM1B_BLE, ble/: the shim, the
                                    * MIDI service) */
@@ -786,7 +795,15 @@ static void rs_reload(void)
     app_panic();
     app_backup_restored();
 }
+#if defined APP_STORE_STAGE && FM1B_ERASE_SLICED
+static int rs_rec_erase(void)                       /* (a few objects replaced with the sound on, stage.c: sliced, as their
+                                                     * own erases) */
+{
+    return pe_finish() < 0 ? -8 : data_erase(RS_REC);
+}
+#else
 static int rs_rec_erase(void) { return ota_erase(RS_REC); }
+#endif
 static int rs_rec_prog(uint32_t off, const void *src, uint32_t n) { return ota_prog(RS_REC + off, src, n); }
 static int rs_rec_read(uint32_t off, void *dst, uint32_t n) { return ota_fread(RS_REC + off, dst, n); }
 static int bu_room(void)                            /* the SysEx ring empty: a frame goes in whole; -1: USB gone */
@@ -798,6 +815,19 @@ static int bu_room(void)                            /* the SysEx ring empty: a f
 static int bu_send(const uint8_t *p, uint32_t n) { return ota_wire_send(p, n); }
 static void bu_flush(void) { app_backup_flush(); }
 static void bu_hold(int on) { app_backup_hold(on); }
+#endif
+#ifdef APP_STORE_STAGE
+#if !FM1B_BACKUP
+#error "APP_STORE_STAGE needs backup = true (fm1.toml): a restore's journal commits it"
+#endif
+#include "stage.c"                /* a few pooled objects replaced together, all or none (plat_stage_*) */
+int plat_stage_open(uint32_t obj) { return flash_ok ? stage_open(obj) : -2; }
+int plat_stage_put(uint32_t copy, uint32_t off, const void *src, uint32_t n) { return flash_ok ? stage_put(copy, off, src, n) : -1; }
+int plat_stage_commit(uint32_t obj0, const uint8_t *copy, const uint16_t *len, uint32_t n)
+{
+    return flash_ok ? stage_commit(obj0, copy, len, n) : -1;
+}
+void plat_stage_drop(int copy) { stage_drop(copy); }
 #endif
 #if FM1B_COMPANION
 #include "companion.c"            /* the companion services over USB (docs/COMPANION.md: web/companion, tools/fm1_companion.py) */
