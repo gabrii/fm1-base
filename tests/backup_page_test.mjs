@@ -8,7 +8,8 @@
 //  2. against a simulated FM-1 in JS (backup.c's 128-byte frames and end frame, restore_rx()'s reads: the head, each
 //     record, its payload in 512s, the tail, the question, the result) on the device's own image (tests/backup_test.c):
 //     a backup byte for byte, a restore byte for byte, STOP FIRST, HOME, a damaged file, an older version's and
-//     another firmware's (nothing sent), another firmware on the FM-1, an FM-1 that stops asking, a lost frame.
+//     another firmware's (nothing sent), another firmware on the FM-1, an FM-1 that stops asking, a lost frame;
+//  3. the page's own words on what a backup holds.
 // (From Polly's.)
 //   node tests/backup_page_test.mjs TRANSCRIPT.json
 import fs from "fs";
@@ -19,7 +20,7 @@ import { fileURLToPath } from "url";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 // fm1ports.js as tools/make_site.py inlines it (strip_module: no export, no import)
 const PORTS_JS = fs.readFileSync(path.join(root, "web/fm1ports.js"), "utf8").replace(/^export\s+/gm, "").replace(/^import .*?;\n/gm, "");
-const FILL = { NAME: "Template", ID: "FM-1_11", MAGIC: "TSTB", BACKUP_VERSION: "3", BACKUP_VERSION_MIN: "2", EXT: "bak", HOLDS: "everything", EXTRA: "", EXTRAS_JS: "const EXTRAS = [];", TERMINAL: "", PORTS_JS };
+const FILL = { NAME: "Template", ID: "FM-1_11", MAGIC: "TSTB", BACKUP_VERSION: "3", BACKUP_VERSION_MIN: "2", EXT: "bak", HOLDS: "everything Template keeps", EXTRA: "", EXTRAS_JS: "const EXTRAS = [];", TERMINAL: "", PORTS_JS };
 let html = fs.readFileSync(path.join(root, "web/backup/index.html"), "utf8");
 html = html.replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (k in FILL ? FILL[k] : m));
 const unfilled = html.match(/\{\{[A-Z_]+\}\}/g);
@@ -248,6 +249,11 @@ const resealed = (b) => {                                      // its CRCs right
   const e = await err(connect(dev));
   check(e && e.code === "model" && /not Template/.test(e.message), "another firmware on the FM-1 (X0X's identity): refused");
 }
+for (const identity of ["FM-1_016", "FM1_OFFICIAL_OPEN"]) {
+  const e = await err(connect(new FakeFM1(other, { identity })));
+  check(e && e.code === "model" && e.message.includes(identity) && /can't save what that firmware keeps/.test(e.message) && e.message.includes("M-Flasher for the web"),
+        `M-VAVE's firmware on the FM-1 (${identity}): said that this page can't save it, and what can`);
+}
 {
   const dev = new FakeFM1(img, { identity: "FM-1_11000300", newOta: true });
   const c = await connect(dev);
@@ -394,6 +400,17 @@ const resealed = (b) => {                                      // its CRCs right
   check(same(sp.image, part) && sp.sections.length === 1, "... the sections after such a backup found");
   const r = await PB.backup((await connect(new FakeFM1(part))).link);
   check(same(r.image, part), "... a backup with them kept as it came");
+}
+
+// ---------------------------------------------------------------- 3. the page's words, above where it says what happens
+{
+  const top = html.slice(html.indexOf("<h1>"), html.indexOf('id="statusBox"')).replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  check(top.includes("A backup holds only what Template keeps. It isn't a copy of the whole FM-1, and this page can't save what M-VAVE's own firmware"),
+        "the page's top: a backup is Template's alone, not the whole FM-1");
+  const src = html.slice(html.indexOf("const esc ="), html.indexOf("\n", html.indexOf("const errHtml ="))), errHtml = new Function(src + "; return errHtml;")();
+  const e = await err(connect(new FakeFM1(other, { identity: "FM-1_016" }))), link = /<a href="(https:[^"]+)">M-Flasher\s+for the web<\/a>/;
+  check(e && errHtml(e).match(link)?.[1] === html.match(link)?.[1] && /not &lt;b&gt;/.test(errHtml({ message: "not <b>" })),
+        "the message for other firmware: M-Flasher for the web is a link there, the same as at the top, and nothing else is");
 }
 console.log(fails ? `backup page test FAILED (${fails})` : "backup page test passed");
 process.exit(fails ? 1 : 0);
