@@ -45,7 +45,8 @@ h2 { font: 600 1.3rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin:
 p { margin: 0 0 .8rem; }
 a { color: var(--accent-ink); }
 :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
-.lede { color: var(--muted); margin-bottom: 1.4rem; }
+.lede { color: var(--muted); }
+.lede + p { margin-bottom: 1.4rem; }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
 .card p { color: var(--muted); }
 .card p.file { color: var(--ink); }
@@ -85,6 +86,9 @@ kbd { font: 600 .9em "Barlow Semi Condensed", "Barlow", sans-serif; border: 1px 
 <h1>Back up {{NAME}}</h1>
 <p class="lede">Save what {{NAME}} keeps to a file on this computer, and load them back later. Connect the FM-1 with a USB
 cable. This page works in Chrome or Edge, and there is nothing to install.</p>
+<p>A backup holds only what {{NAME}} keeps. It isn't a copy of the whole FM-1, and this page can't save what M-VAVE's own
+firmware or any other keeps. To save the FM-1's whole memory, use <a href="https://github.com/tidelands/m-flasher">M-Flasher</a>,
+free for Windows, macOS and Linux.</p>
 
 <!-- what is happening, in words: the status (polite) and, when something fails, the alert (read at once) -->
 <div class="status" id="statusBox"><p id="status" role="status">Plug the FM-1 running {{NAME}} into this computer with a USB cable.</p><p id="alert" role="alert"></p></div>
@@ -99,7 +103,7 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
 
 <section class="card" aria-labelledby="bh">
   <h2 id="bh">Back up</h2>
-  <p>This saves everything to a <b>.{{EXT}}</b> file. That includes {{HOLDS}}. {{NAME}} can keep playing. If you have
+  <p>This saves {{HOLDS}} to a <b>.{{EXT}}</b> file. {{NAME}} can keep playing. If you have
   changes that aren't saved yet, stop {{NAME}} first so they go in the file too.<span id="saveOne"></span></p>
   <div class="row" id="saveRow" hidden><label for="savePart">Save</label> <select id="savePart"></select></div>
   <div class="row"><button id="backup" class="primary" type="button">Back up</button></div>
@@ -234,7 +238,7 @@ const PB = (() => {
     if (d.length !== 34 || d[0] !== 0 || d[1] !== 0x59 || d[2] !== 0x11) return null;
     const z = d.indexOf(0, 6);                   // the text up to its first zero (bytes after it may carry data)
     const txt = String.fromCharCode(...d.slice(6, z < 0 || z > 33 ? 33 : z));
-    return /^[^_]+_\d+$/.test(txt) ? txt : null;
+    return /^([^_]+_\d+|FM1_(OFFICIAL_OPEN|COMMUNITY_\d+))$/.test(txt) ? txt : null;   // (or M-VAVE's Open firmware's)
   }
 
   // a backup file checked whole -> {flags, objs: [{obj, data, left}], left: how many the firmware couldn't reach and
@@ -400,7 +404,8 @@ const PB = (() => {
       dev = await ask(heard.map((h) => h.input));
     }
     if (dev) return dev;
-    if (other) throw fail("model", `The FM-1 runs other firmware (${other}), not ${NAME}. Install ${NAME} first.`);
+    if (other) throw fail("model", `The FM-1 runs other firmware (${other}), not ${NAME}. This page can't save what that firmware keeps, or restore to it. ` +
+      `Before you install ${NAME}, back up with that firmware's own backup page, if it has one, or with M-Flasher (github.com/tidelands/m-flasher).`);
     throw fail("notfound", `${NAME} not found. Plug the FM-1 in with a USB data cable, close other apps that use its MIDI, and try again.`);
   }
 

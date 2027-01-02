@@ -13,6 +13,9 @@ on while it is backed up (what is not saved yet is left out then: stop first to 
 request with its app's magic (app.h APP_BACKUP_MAGIC, 4 letters: Polly's PLYB): --magic, or known here by the FM-1's
 identity (KNOWN). A restore takes the magic from the file.
 
+It isn't a copy of the whole FM-1, and this tool can't back up M-VAVE's firmware, or one without backup: M-Flasher
+(https://github.com/tidelands/m-flasher) saves the FM-1's whole flash.
+
 A restore replaces all of it. The firmware must be stopped ("STOP FIRST" otherwise). It receives the whole backup and
 checks it (every part's CRC-32, the whole file's) before anything changes, then asks on its screen: RESTORE FROM
 USB? SEL yes, HOME no. A cut cable, a damaged file, another firmware's or another version's backup, or HOME changes
@@ -276,6 +279,10 @@ def receive(link, out, kind=ANY):
 def backup(backend, path, port=None, out=sys.stdout, kind=ANY, magic=None):
     dev = find(backend, port, kind)
     print(f"device: {dev.id.text}  ({dev.name})", file=out)
+    if I.is_stock(dev.id.text) or dev.id.open:
+        dev.link.close()
+        raise I.InstallError("model", f"the FM-1 runs M-VAVE's firmware ({dev.id.text}), which this tool can't back up. "
+                             "M-Flasher saves the FM-1's whole memory: https://github.com/tidelands/m-flasher")
     magic = magic or kind.magic
     if not magic:
         k = known(dev.id.text)
