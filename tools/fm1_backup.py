@@ -20,7 +20,8 @@ https://jvitkauskas.github.io/m-apps/flasher/web/
 A restore replaces all of it. The firmware must be stopped ("STOP FIRST" otherwise). It receives the whole backup and
 checks it (every part's CRC-32, the whole file's) before anything changes, then asks on its screen: RESTORE FROM
 USB? SEL yes, HOME no. A cut cable, a damaged file, another firmware's or another version's backup, or HOME changes
-nothing.
+nothing. Only after SEL can a cut cable do harm, when the FM-1 had no room to keep the whole file first: it then has a part
+of the backup, this tool says so, and the same restore again finishes it.
 
 The file (little-endian): the magic, u16 version, u16 count, u32 flags (bit 0: taken while playing), u32 CRC-32 of
 those 12 bytes; each object: u16 id, u16 length, u32 CRC-32, the payload; u32 CRC-32 of everything before. A length of
