@@ -179,6 +179,7 @@ run drive-files node tests/drive_files_web_test.mjs
 run ble-remote sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/ble_remote_test tests/ble_remote_test.c && $OUT/ble_remote_test"
 # the app's SysEx over Bluetooth (device/ble_sysex.h): the link's packets into a frame, the answer out of its buffer
 run ble-sysex sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/ble_sysex_test tests/ble_sysex_test.c && $OUT/ble_sysex_test"
+run ble-sysex-left sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/ble_sysex_left_test tests/ble_sysex_left_test.c && $OUT/ble_sysex_left_test"
 # whose the app's SysEx answers are, a Wi-Fi peer's or USB's (device/net_sysex.c)
 run net-sysex sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/net_sysex_test tests/net_sysex_test.c && $OUT/net_sysex_test"
 # the Wi-Fi remote (device/wifi_remote.c): pairing by the code on the screen, then MIDI, the mirror's and the app's frames

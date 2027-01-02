@@ -29,6 +29,9 @@ static struct {
                                            * went is dropped */
     uint8_t from;                         /* the link the frame in b came over */
     uint8_t on;                           /* inside a frame (the interrupt's) */
+#ifdef APP_BLE_SYSEX_LEFT
+    uint8_t left;                         /* ... one left to the MIDI input */
+#endif
     uint8_t route;                        /* what the app sends now is the link's (the main loop's) */
     uint16_t n;
     uint32_t t0;
@@ -40,6 +43,13 @@ static int bs_pkt(uint32_t pkt)           /* a USB-MIDI packet from the computer
     const uint32_t cin = pkt & 15u, k = cin == 4u ? 3u : cin - 4u;
     if (cin < 4u || cin > 7u || (cin == 5u && (pkt >> 8 & 0xFFu) != 0xF7u))   /* (CIN 5: also a one-byte message) */
         return 0;
+#ifdef APP_BLE_SYSEX_LEFT                 /* (app.h) the frames the app takes from its MIDI input instead, told by their
+                                           * first packet: short ones that may come several at once */
+    if ((pkt >> 8 & 0xFFu) == 0xF0u)
+        bs.left = APP_BLE_SYSEX_LEFT(pkt);
+    if (bs.left)
+        return 0;
+#endif
     for (uint32_t i = 0; i < k; i++) {
         const uint8_t b = (uint8_t)(pkt >> (8u + 8u * i));
         if (b == 0xF0u) {

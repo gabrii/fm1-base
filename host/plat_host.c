@@ -3927,7 +3927,11 @@ static int hbs_in(const char *hex)                /* "sysex_ble": the packets th
             if (raw[i + k++] == 0xF7u)
                 break;
         }
-        bs_pkt(pk | (raw[i + k - 1u] == 0xF7u ? 4u + k : 4u));
+        pk |= raw[i + k - 1u] == 0xF7u ? 4u + k : 4u;
+        if (!bs_pkt(pk)) {                        /* (left to the MIDI input: app.h APP_BLE_SYSEX_LEFT) */
+            min_q[mi_w % MQ] = pk;
+            min_port[mi_w++ % MQ] = PORT_BLE;
+        }
     }
     return 0;
 }
