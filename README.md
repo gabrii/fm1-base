@@ -1,6 +1,6 @@
 # fm1-base
 
-A base for M-VAVE FM-1 firmware, on [felucca-bsp](https://github.com/hugelton/felucca-bsp): the platform layer
+A base for M-VAVE FM-1 firmware, on [fm1-bsp](https://github.com/tidelands/fm1-bsp): the platform layer
 above the hardware (screen, drawing and fonts, panel, LEDs, audio, MIDI over USB and TRS, storage, the screen reader),
 a host simulator and a browser emulator that run the same app, and the tools to build, package and install it.
 MPL-2.0: an app built on it may use any licence. A firmware built with Ableton Link (`link = true`) is GPL-3.0-only

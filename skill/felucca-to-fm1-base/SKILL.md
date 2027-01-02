@@ -8,7 +8,7 @@ description: Move an M-VAVE FM-1 firmware that is based on Felucca (GPL-3.0) ont
 Felucca (github.com/hugelton/Felucca) is GPL-3.0-only, and so is a firmware made from it. Two MPL-2.0 projects carry
 the parts every FM-1 firmware needs:
 
-- **felucca-bsp** (github.com/hugelton/felucca-bsp): the chip and board layer, the update loader, the package and
+- **felucca-bsp** (github.com/tidelands/fm1-bsp): the chip and board layer, the update loader, the package and
   install tools. Leo Kuroshita approved his Felucca code here under MPL-2.0 (felucca-bsp#4), and keremimo his part
   of `usb.c` (felucca-bsp#3).
 - **fm1-base** (github.com/tidelands/fm1-base): everything above the hardware (screen and drawing, panel and

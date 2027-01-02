@@ -2,11 +2,11 @@
 
 - **Leo Kuroshita** ([@kurogedelic](https://github.com/kurogedelic), [Hügelton Instruments](https://hugelton.com)):
   Felucca, the firmware this base grew from, and felucca-bsp, which it is built on. Much of fm1-base is his code,
-  used under MPL-2.0 with his permission ([hugelton/felucca-bsp#4](https://github.com/hugelton/felucca-bsp/issues/4)).
+  used under MPL-2.0 with his permission ([tidelands/fm1-bsp#4](https://github.com/tidelands/fm1-bsp/issues/4)).
 - **Charles Vestal** ([@charlesvestal](https://github.com/charlesvestal)): fm1-base, and the platform layer of the
   FM-1 firmwares it comes from (X0X, FoMni-1, CTL-1 and the others).
 - **keremimo** ([@keremimo](https://github.com/keremimo)): the MIDI clock and transport sync in felucca-bsp's
-  `usb.c` ([hugelton/felucca-bsp#3](https://github.com/hugelton/felucca-bsp/pull/3)); from
+  `usb.c` ([tidelands/fm1-bsp#3](https://github.com/tidelands/fm1-bsp/pull/3)); from
   [Melodee](https://github.com/keremimo/melodee) (Kerem Kilic, Ellic Studio), the boot's LZMA-packed load images
   (`device/boot_lzma.h`, `tools/boot_pack.py`), and the designs fm1-base's resource region (`device/res.c`,
   `tools/fm1_resources.py`, the installer's step) and pooled store (`device/storage.c` APP_STORE_POOL) follow, with
