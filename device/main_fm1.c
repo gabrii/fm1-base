@@ -1629,6 +1629,20 @@ static void mapp_boot(void)                         /* fm1_main, the screen and 
 }
 #endif
 
+#if FM1B_BLE_SYSEX
+/* a frame from the computer's Bluetooth link (ble_sysex.h) to the app, its answer back over the link */
+static void bs_take(void)
+{
+    const uint8_t *p;
+    uint32_t n;
+    if (bs_busy(fm1_ms) || !bs_frame(&p, &n))
+        return;
+    bs.route = 1;
+    (void)app_sysex(p, n);
+    bs.route = 0;
+    bs_done();
+}
+#endif
 static void fm1_main(void)
 {
     int32_t knob = 512 * 16;
@@ -1858,8 +1872,8 @@ static void fm1_main(void)
             const uint8_t *p;
             uint32_t n;
             took = 0;
-            waiting = BS_BUSY() ? 0 : ota_frame_get(&p, &n);   /* (an answer over Bluetooth is read from the app's
-                                                                * buffer: no frame for the app until it is out) */
+            waiting = BS_GOING() ? 0 : ota_frame_get(&p, &n);   /* (an answer over Bluetooth is read from the app's
+                                                                 * buffer: no frame for the app until it is out) */
 #if FM1B_WIFI_REMOTE && defined APP_SYSEX
             if (waiting)
                 nx.usb_seen = fm1_ms | 1u;           /* (USB spoke, before the takers run: their answers back to it) */
@@ -1905,19 +1919,10 @@ static void fm1_main(void)
         }
 #endif
 #if FM1B_BLE_SYSEX
-        {   /* a frame from the computer's Bluetooth link (ble_sysex.h): the app's only, its answer back over the link */
-            const uint8_t *p;
-            uint32_t n;
-            if (!BS_BUSY() && bs_frame(&p, &n)) {
-                bs.route = 1;
-                (void)app_sysex(p, n);
-                bs.route = 0;
-                bs_done();
-            }
-        }
+        bs_take();                                  /* a frame from the computer's Bluetooth link: the app's only */
 #endif
 #if FM1B_WIFI_REMOTE && defined APP_SYSEX
-        if (!waiting && !BS_BUSY()) {               /* a Wi-Fi peer's frame, when no USB one waits: the app's only (the
+        if (!waiting && !BS_GOING()) {              /* a Wi-Fi peer's frame, when no USB one waits: the app's only (the
                                                      * platform's own readouts and the updater stay on USB); its
                                                      * answers back to the peer (net_sysex.c) */
             const uint8_t *p;

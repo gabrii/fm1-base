@@ -18,30 +18,29 @@
 #define BS_MAX 240u                       /* a frame's bytes between F0 and F7 */
 #endif
 #define BS_OUT_MS 1000u
+#ifndef APP_BLE_SYSEX_AT
+#define APP_BLE_SYSEX_AT                  /* app.h: where the frame's buffer goes, an attribute (plat.h) */
+#endif
 #ifndef RING_PUBLISH
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 #endif
 static struct {
-    const uint8_t *volatile tx;           /* the answer going out, in the app's buffer: F0 .. F7 */
-    volatile uint16_t tn, ta;             /* its length (0: none), the bytes of it sent */
-    volatile uint8_t ready;               /* b holds a whole frame for the main loop */
-    volatile uint8_t link;                /* the computer's links so far, a count: a frame or an answer of one that
-                                           * went is dropped */
-    uint8_t from;                         /* the link the frame in b came over */
-    uint8_t on;                           /* inside a frame (the interrupt's) */
+    const uint8_t *volatile tx;           /* the answer going out, what is left of it in the app's buffer (F0 .. F7) */
+    volatile int32_t tn;                  /* ... its bytes; 0 or less: none */
+    uint32_t t0;                          /* when it began */
+    volatile uint32_t ready;              /* bs_b holds a whole frame for the main loop: its bytes */
+    uint32_t n;                           /* 0: not inside a frame, or one dropped; else 1 + its bytes so far (the interrupt's) */
+    volatile uint8_t here;                /* the link the last whole frame came over hasn't gone */
 #ifdef APP_BLE_SYSEX_LEFT
-    uint8_t left;                         /* ... one left to the MIDI input */
+    uint8_t left;                         /* inside a frame left to the MIDI input (the interrupt's) */
 #endif
     uint8_t route;                        /* what the app sends now is the link's (the main loop's) */
-    uint16_t n;
-    uint32_t t0;
-    uint8_t b[BS_MAX];
 } bs;
+static uint8_t bs_b[BS_MAX] APP_BLE_SYSEX_AT;   /* the frame (the first core's alone: the radio's interrupt, the main loop) */
 /* ---- the radio's interrupt */
 static int bs_pkt(uint32_t pkt)           /* a USB-MIDI packet from the computer: 1 taken (SysEx), 0 the MIDI input's */
 {
-    const uint32_t cin = pkt & 15u, k = cin == 4u ? 3u : cin - 4u;
-    if (cin < 4u || cin > 7u || (cin == 5u && (pkt >> 8 & 0xFFu) != 0xF7u))   /* (CIN 5: also a one-byte message) */
+    if ((pkt & 12u) != 4u || (pkt >> 8 & 0xFFu) == 0xF6u)   /* (CIN 4..7; 5 also a tune request) */
         return 0;
 #ifdef APP_BLE_SYSEX_LEFT                 /* (app.h) the frames the app takes from its MIDI input instead, told by their
                                            * first packet: short ones that may come several at once */
@@ -50,85 +49,81 @@ static int bs_pkt(uint32_t pkt)           /* a USB-MIDI packet from the computer
     if (bs.left)
         return 0;
 #endif
-    for (uint32_t i = 0; i < k; i++) {
-        const uint8_t b = (uint8_t)(pkt >> (8u + 8u * i));
+    for (uint32_t i = 0; i < 3u; i++) {
+        const uint32_t b = (pkt >>= 8) & 0xFFu;
         if (b == 0xF0u) {
-            bs.on = !bs.ready;
-            if (bs.on)
-                bs.n = 0;
+            bs.n = !bs.ready;
         } else if (b == 0xF7u) {
-            if (bs.on && bs.n) {
-                bs.from = bs.link;
+            if (bs.n > 1u) {
+                bs.here = 1;
                 RING_PUBLISH();
-                bs.ready = 1;
+                bs.ready = bs.n - 1u;
             }
-            bs.on = 0;
-        } else if (bs.on) {
-            if (b & 0x80u || bs.n >= BS_MAX)
-                bs.on = 0;
-            else
-                bs.b[bs.n++] = b;
+            bs.n = 0;
+            break;
+        } else if (bs.n && bs.n <= BS_MAX && b < 0x80u) {
+            bs_b[bs.n++ - 1u] = (uint8_t)b;
+        } else {
+            bs.n = 0;
         }
     }
     return 1;
 }
-static int bs_mid(void) { return bs.tn && bs.ta; }   /* an answer begun: nothing else goes before its F7 */
+static int bs_mid(void)                   /* an answer begun: nothing else goes before its F7 (an F0 is only a frame's first byte,
+                                           * so what is left begins with one until the first packet went) */
+{
+    return bs.tn > 0 && *bs.tx != 0xF0u;
+}
 static int bs_peek(uint32_t *pkt)         /* the answer's next packet: 0 none */
 {
-    const uint32_t n = (uint32_t)bs.tn - bs.ta;
-    const uint8_t *p = bs.tx + bs.ta;
-    uint32_t v = n > 3u ? 4u : 4u + n;
-    if (!bs.tn)
+    const uint8_t *p = bs.tx;
+    const int32_t n = bs.tn;
+    uint32_t v = 0;
+    if (n <= 0)
         return 0;
-    for (uint32_t i = 0; i < n && i < 3u; i++)
-        v |= (uint32_t)p[i] << (8u + 8u * i);
-    *pkt = v;
+    for (int32_t i = n > 3 ? 3 : n; i--;)
+        v = v << 8 | p[i];
+    *pkt = v << 8 | (n > 3 ? 4u : 4u + (uint32_t)n);
     return 1;
 }
 static void bs_pop(void)
 {
-    const uint32_t at = bs.ta + 3u;
-    if (at >= bs.tn)
-        bs.tn = 0;
-    else
-        bs.ta = (uint16_t)at;
+    bs.tx += 3;
+    bs.tn -= 3;
 }
 static void bs_gone(void)                 /* no computer linked */
 {
-    bs.link++;
-    bs.on = 0;
+    bs.here = 0;
+    bs.n = 0;
     bs.tn = 0;
 }
 /* ---- the main loop */
 static int bs_busy(uint32_t now)          /* an answer is going out (the app's buffer is being read) */
 {
-    if (bs.tn && now - bs.t0 > BS_OUT_MS)
+    if (now - bs.t0 > BS_OUT_MS)
         bs.tn = 0;
-    return bs.tn != 0;
+    return bs.tn > 0;
 }
 static int bs_frame(const uint8_t **p, uint32_t *n)   /* the frame waiting (its bytes between F0 and F7) */
 {
     if (!bs.ready)
         return 0;
-    if (bs.from != bs.link) {
+    *p = bs_b;
+    *n = bs.ready;
+    if (!bs.here)
         bs.ready = 0;
-        return 0;
-    }
-    *p = bs.b;
-    *n = bs.n;
-    return 1;
+    return bs.ready != 0;
 }
 static void bs_done(void) { RING_PUBLISH(); bs.ready = 0; }
 static int bs_out(const uint8_t *p, uint32_t n, uint32_t now)   /* the app's answer, F0 .. F7: 0 going, -1 not */
 {
-    if (bs.tn || !n || n > 0xFFFFu)
+    if (bs.tn > 0 || !n)
         return -1;
     bs.tx = p;
-    bs.ta = 0;
     bs.t0 = now;
     RING_PUBLISH();
-    bs.tn = (uint16_t)n;
-    if (bs.from == bs.link)
+    bs.tn = (int32_t)n;
+    if (bs.here)
         return 0;
     bs.tn = 0;                            /* (the link that asked went, perhaps just now) */
     return -1;

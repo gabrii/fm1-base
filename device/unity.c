@@ -559,9 +559,9 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
 #error "FM1B_BLE_SYSEX (fm1.toml ble_sysex) needs the own Bluetooth stack (ble_stack = \"own\") and app.h's APP_SYSEX"
 #endif
 #include "ble_sysex.h"                /* the app's SysEx over the computer's Bluetooth link */
-#define BS_BUSY() bs_busy(fm1_ms)
+#define BS_GOING() (bs.tn > 0)
 #else
-#define BS_BUSY() 0
+#define BS_GOING() 0
 #endif
 #if FM1B_BLE || FM1B_WIFI
 #include "radio.c"                /* the shim's platform, a radio's start; Bluetooth MIDI (FM1B_BLE, ble/: the shim, the
