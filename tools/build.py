@@ -1982,8 +1982,12 @@ def check(img, syms, dis, rt):
     if "SRAM" in LAYOUT:                          # device/app_packed.ld: one packed region, one budget
         org, size = LAYOUT["SRAM"]
         used = sym("_pool_end") - org
+        room = ramcode.once_room(syms)            # the room past the pool must hold a copy of the RAM code only a start
+        kept = f"{spare} kept spare"              # or an update runs (device/ram_once.h): kept as the spare is
+        if room > spare:
+            spare, kept = room, f"{room} kept for the RAM code a start or an update copies there"
         notes.append(f"image {len(img)} B; SRAM {used} B of {size}: RAM code {rt} B, .data+.bss {bss} B, pool {pool} B; "
-                     f"free {size - used} B ({spare} kept spare)")
+                     f"free {size - used} B ({kept}: {size - used - spare} B to use)")
         if size - used < spare:                   # keep some of the SRAM spare
             errors.append(f"SRAM headroom {size - used} B < {spare} B")
         return errors, notes
