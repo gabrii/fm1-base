@@ -368,6 +368,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FM1B_HEADPHONES 0         /* 1: the headphone jack read every main-loop pass (fm1.toml headphones = true;
                                    * plat_headphones); 0: not read, plat_headphones -1 */
 #endif
+#ifndef FM1B_SPEAKER_MONO
+#define FM1B_SPEAKER_MONO 0       /* 1: both channels on the built-in speaker (fm1.toml speaker_mono = true; spk_mono.h) */
+#endif
 #if FM1B_CARD_FILES
 #define SXQ 256u                  /* the SysEx send ring, in packets: a streamed read's (files.c) sent from the timer's
                                    * tick while the main loop waits on the render (1 KB of RAM) */
