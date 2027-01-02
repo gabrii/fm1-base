@@ -169,6 +169,7 @@ const TEXT = {
     mismatch: "書き込みは終わりましたが、FM-1 が別のバージョンを報告しています: ",
     badpkg: "インストールするファイルが壊れています。ページを再読み込みしてください。",
     foreign: "FM-1 は M-VAVE 純正ファームウェアのアップデートモードで待機しています。そのアップデータはイメージの配置が異なる可能性があるため、何も書き込んでいません。M-VAVE のアップデータでその更新を終えるか、先に「純正ファームウェアに戻す」を実行してください。FM-1 の応答: ",
+    unfinished: "FM-1 は、まだ別のインストールの続きを待っています。このページの {{NAME}} はそこでは起動しないため、このインストールを止めました。先に、そのインストールを終わらせてください。別のファームウェアや別のエディションなら、そのページを使います。古いバージョンなら、そのバージョンのファイルをコマンドラインのインストーラー（fm1_install.py）で書き込みます。その後で、こちらをインストールできます。",
     leave: "書き込み中です。ページを閉じないでください。",
     license: "{{LICENSE}}、無保証。ソース:",
     reporth: "不具合を報告する",
@@ -237,6 +238,7 @@ const TEXT = {
     mismatch: "Written, but the FM-1 reports another version: ",
     badpkg: "The file to install is damaged. Reload the page.",
     foreign: "The FM-1 is waiting in the update mode of M-VAVE's own firmware, which may lay the image out differently, so nothing was written. Finish that update with M-VAVE's updater, or put the stock firmware back first (\"Back to the stock firmware\"). The FM-1 reports: ",
+    unfinished: "The FM-1 still waits for the rest of another install, and {{NAME}} from this page wouldn't start there, so this install was stopped. Finish the other one first. If it was another firmware or edition, use its own page. If it was an older version, use that version's file with the command-line installer (fm1_install.py). Then you can install this one.",
     leave: "Writing. Do not close the page.",
     license: "{{LICENSE}}, no warranty. Source:",
     reporth: "Report a problem",
@@ -278,7 +280,8 @@ let lang = "en";                                 /* English first; 日本語 is 
 const t = (k) => TEXT[lang][k];
 /* what happens goes to two regions: #status (polite) the steps and the progress, #alert a failure */
 const FAILS = new Set(["nomidi", "loadfail", "stopped", "error", "denied", "notfound", "model", "lost", "noloader",
-                       "noreturn", "mismatch", "badpkg", "stockbad", "stockmodified", "bootrefused", "resfail", "foreign"]);
+                       "noreturn", "mismatch", "badpkg", "stockbad", "stockmodified", "bootrefused", "resfail", "foreign",
+                       "unfinished"]);
 let lastKey = null, lastArg = "", lastPct = null;
 const textOf = (k, arg, pct) => t(k) + arg + (pct == null ? "" : t("pct").replace("{n}", pct));
 function show() {

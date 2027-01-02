@@ -4,13 +4,14 @@
 // (loader/ldr_core.c, chip/ota.c) on a pipe (bsp/tests/ldr_pipe.c, built here: CC, default cc), on a fake WebMIDI:
 // the fast install (the table, only the changed sectors, the bar never back), the classic install (Updater.classic),
 // a loader from before the fast install, a power cut and the install resumed, a damaged package refused before anything
-// is erased, and the vectors the other hosts share.
+// is erased, a longer package stopped at a loader that waits for another one, and the vectors the other hosts share.
 //   node tests/installer_fast_test.mjs
 import { spawn, execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { Updater, isAlsa, FAST_HELLO, sectorTable, parseFrame, unpack7 } from "../web/fm1ota.js";
+import { Updater, isAlsa, FAST_HELLO, sectorTable, parseFrame, unpack7, ufwCrc16 } from "../web/fm1ota.js";
+import { ufwEntries } from "../web/fm1pkg.js";
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${msg.padEnd(78)} ${ok ? "ok" : "FAIL"}`); if (!ok) fails++; };
@@ -18,21 +19,22 @@ const hex = (a) => Array.from(a, (x) => x.toString(16).padStart(2, "0")).join(""
 const APP_LO = 0x4000, APP_HI = 0x93000, FL_OFF = 0x400, CHUNK = 4096;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "fm1-fast-"));
 
-function build(name, fast) {
+function build(name, fast, end) {
   const exe = path.join(TMP, name);
   execFileSync(process.env.CC || "cc", ["-std=c11", "-D_DEFAULT_SOURCE", "-O1", "-w", "-Ibsp/chip",
-    ...(fast ? ["-DLDR_FAST_CHUNK=4096u", "-DOTA_FRAME_MAX=4200u"] : []), "bsp/tests/ldr_pipe.c", "-o", exe]);
+    ...(fast ? ["-DLDR_FAST_CHUNK=4096u", "-DOTA_FRAME_MAX=4200u"] : []),
+    ...(end ? [`-DFL_APP_END=${end}u`, "-DLDR_SLOT_SWITCH=1"] : []), "bsp/tests/ldr_pipe.c", "-o", exe]);
   return exe;
 }
-function device(exe, name) {
+function device(exe, name, ...res) {
   const flash = path.join(TMP, name + ".nor"), img = path.join(TMP, name + ".img");
-  execFileSync(exe, ["init", flash, img]);
+  execFileSync(exe, ["init", flash, img, ...res]);
   return { flash, image: new Uint8Array(fs.readFileSync(img)) };
 }
 const app = (flash) => fs.readFileSync(flash).subarray(APP_LO, APP_HI);
-const done = (flash, image) => {
+const done = (flash, image, end = APP_HI) => {
   const nor = fs.readFileSync(flash);
-  return Buffer.compare(nor.subarray(APP_LO, APP_HI), Buffer.from(image.subarray(FL_OFF + APP_LO, FL_OFF + APP_HI))) === 0 &&
+  return Buffer.compare(nor.subarray(APP_LO, end), Buffer.from(image.subarray(FL_OFF + APP_LO, FL_OFF + end))) === 0 &&
     nor.subarray(0xE4000, 0xE5000).every((b) => b === 0xFF);
 };
 const changed = (cur, image) => {
@@ -73,6 +75,7 @@ function loader(exe, flash, cutAfter) {
     input.onmidimessage && input.onmidimessage(e);
   }
   L.access = { inputs: new Map([["i0", input]]), outputs: new Map([["o0", output]]) };
+  L.output = output;
   L.sectors = () => L.reqs.filter(([a, n]) => n === CHUNK && a < 0xD0000000).map(([a]) => a);
   L.wait = () => new Promise((r) => { if (L.exited !== null) r(L.exited); else { const t = setTimeout(() => { proc.kill(); r(null); }, 5000); proc.on("exit", (c) => { clearTimeout(t); r(c); }); } });
   return L;
@@ -162,6 +165,73 @@ const nApp = (APP_HI - APP_LO) / CHUNK;
   await p.catch(() => {});
   check(/session -12/.test(L.err) && Buffer.compare(fs.readFileSync(flash), before) === 0 && Date.now() - t0 < 10000,
     "a damaged package: the table refused (-12), nothing erased or written");
+}
+// a loader writes up to where its own package's app area ends: one that waits for the rest of a shorter package (to
+// 0x97000) would cut a longer one (to 0xAD000) short, and leave an FM-1 that doesn't start
+{
+  const end = 0x97000, exe = build("ldr_shorter", true, end);
+  const waits = (flash) => fs.readFileSync(flash).subarray(0xE4F00, 0xE4F08).some((b) => b !== 0xFF);   // the update record
+  const enc = (b) => {                                 // (the UFW's cipher)
+    for (let i = 0, k = 0xFFFF; i < b.length; i++) { b[i] ^= k & 0xFF; k = ((k << 1) ^ (k & 0x8000 ? 0x1021 : 0)) & 0xFFFF; }
+    return b;
+  };
+  // a package with its parts changed: change(image, entries) -> the image, or nothing for the same one; then the checksums
+  const remake = (image, change) => {
+    const was = Buffer.from(image), plain = (at, n) => enc(Buffer.from(was.subarray(at, at + n)));
+    const head = plain(0, 0x40), parts = Array.from({ length: head.readUInt16LE(8) }, (_, i) => plain(0x40 + i * 0x50, 0x50));
+    const now = change(was, parts) || was;
+    for (const p of parts) {
+      const at = p.readUInt32LE(8);
+      if ([0, 102].includes(p.readUInt16LE(0))) p.writeUInt16LE(ufwCrc16(now.subarray(at, at + p.readUInt32LE(12))), 4);
+    }
+    const list = Buffer.concat(parts.map(enc));
+    list.copy(now, 0x40);
+    head.writeUInt16LE(parts.length, 8); head.writeUInt32LE(now.length, 4); head.writeUInt16LE(ufwCrc16(list), 2);
+    head.writeUInt16LE(ufwCrc16(head.subarray(2)), 0);
+    enc(head).copy(now);
+    return new Uint8Array(now);
+  };
+  // (no sector the same as the shorter one's)
+  const longer = remake(device(build("ldr_longer", true, 0xAD000), "longer").image, (im) => {
+    for (let i = FL_OFF + APP_LO + 32; i < im.length; i++) im[i] ^= 0x5A;
+  });
+
+  const { flash, image } = device(exe, "waiting");
+  const L = loader(exe, flash);
+  const r = await write(L, longer), n = L.sectors().length, r2 = await write(L, longer);
+  check(r.code === "unfinished" && r2.code === "unfinished" && L.hellos === 2 && waits(flash) && n <= 12,
+    "a longer package than the loader waits for: stopped early, pressed again too");
+  const r3 = await write(L, image);
+  check(r3.ok && (await L.wait()) === 0 && done(flash, image, end), "... then its own package: finished");
+
+  const kept = device(exe, "kept"), K = loader(exe, kept.flash), send = K.output.send;
+  K.output.send = (b) => { if (K.sectors().length > 20) throw new Error("unplugged"); send(b); };
+  const k = await write(K, kept.image);
+  K.output.send = send;                                // back while the loader still asks for the next sector
+  const k2 = await write(K, longer), waiting = waits(kept.flash), k3 = await write(K, longer);
+  const k4 = await write(K, kept.image);
+  check(!k.ok && k2.code === "stopped" && waiting && k3.code === "unfinished" && k4.ok && (await K.wait()) === 0 &&
+    done(kept.flash, kept.image, end),
+    "... in the install it kept after an unplugged cable: stopped too, then its own");
+
+  // what the loader says is the app area's sectors, whatever else the package brings
+  const res = device(exe, "regions", "res"), extra = Buffer.alloc(0x2000, 0x77);
+  const regions = remake(res.image, (im, parts) => {
+    const p = Buffer.alloc(0x50);
+    p.writeUInt16LE(102, 0); p.writeUInt32LE(im.length, 8); p.writeUInt32LE(extra.length, 12);
+    p.writeUInt32LE(0xE6000, 0x14);
+    parts.push(p);
+    return Buffer.concat([im, extra]);
+  });
+  const R = loader(exe, res.flash), r4 = await write(R, regions);
+  check(r4.ok && (await R.wait()) === 0 && done(res.flash, regions, end) &&
+    fs.readFileSync(res.flash).subarray(0xE6000, 0xE8000).equals(extra) &&
+    R.checks.every(([, all]) => all === (ufwEntries(regions)[0].len - APP_LO) / CHUNK),
+    "a package with a resource region and an extra one: the same number, installed");
+
+  const page = fs.readFileSync("web/installer.html", "utf8");
+  check((page.match(/^ {4}unfinished: "/gm) || []).length === 2 && /FAILS = new Set\(\[[^\]]*"unfinished"/.test(page),
+    "the page says it in both languages");
 }
 {
   const X = "Mozilla/5.0 (X11; ", A = [X + "Linux x86_64) Chrome/142", X + "CrOS x86_64 14541.0.0) Chrome/142"];
