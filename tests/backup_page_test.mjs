@@ -427,6 +427,15 @@ for (const identity of ["FM-1_016", "FM1_OFFICIAL_OPEN"]) {
   const r = await PB.backup((await connect(new FakeFM1(part))).link);
   check(same(r.image, part), "... a backup with them kept as it came");
 }
+{
+  // one part of a backup at another's place (only): the objects as they were, or as the app makes them for it (moved)
+  const ids = PB.parse(img).objs.map((o) => o.obj), P = { first: 2, per: 2, ids };
+  const at = (b) => PB.parse(b).objs, was = at(img);
+  const b = at(PB.only(img, P, 0, 1));
+  check(same(b[4].data, was[2].data) && same(b[5].data, was[3].data) && b.every((o, i) => o.left || i === 4 || i === 5), "only: a part at another's place, the rest left out");
+  const c = at(PB.only(img, { ...P, moved: (d, n) => n ? d : Uint8Array.from(d, (v) => v ^ 1) }, 0, 1));
+  check(was[2].data.length > 0 && same(c[4].data, was[2].data.map((v) => v ^ 1)) && same(c[5].data, was[3].data), "... its first object changed by the app, its CRC right");
+}
 
 // ---------------------------------------------------------------- 3. the page's words, above where it says what happens
 {
