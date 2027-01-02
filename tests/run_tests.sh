@@ -277,6 +277,8 @@ run backup sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -o
     $OUT/backup_test $OUT/backup.bin"
 run backup-pool sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -DBACKUP_TEST_POOL \
     -o $OUT/backup_pool_test tests/backup_test.c && $OUT/backup_pool_test"   # restore with a pooled store
+run backup-stage sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -DBACKUP_TEST_POOL -DBACKUP_TEST_STAGE \
+    -o $OUT/backup_stage_test tests/backup_test.c && $OUT/backup_stage_test"   # a few objects together (APP_STORE_STAGE)
 run backup-noroom sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -DBACKUP_TEST_POOL -DBACKUP_TEST_NOROOM \
     -o $OUT/backup_noroom_test tests/backup_test.c && $OUT/backup_noroom_test"   # a pool with no room to stage (rs_late)
 run backup-appbuf sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -DBACKUP_TEST_POOL -DBACKUP_TEST_APPBUF \
@@ -415,6 +417,11 @@ run core-app sh -c "$PY tools/build.py tests/core_app --host && \
 # SysEx between the computer and an app (APP_SYSEX, plat_sysex_send) in the host simulator: tests/sysex_app
 run sysex-app sh -c "$PY tools/build.py tests/sysex_app --host && \
     tests/sysex_app/build/host/sxtest_host tests/sysex_app/tests/sysex.txt tests/sysex_app/build/host"
+# objects replaced together (APP_STORE_STAGE, plat_stage_*) in the host simulator, on its own store and on the FM-1's
+# (host/nor_store.c): a power cut at every flash write, each run after it one power-on: tests/stage_app
+run nor-store sh -c "$PY tools/build.py tests/stage_app --host && FM1B_HOST_NOR=1 $PY tools/build.py tests/stage_app --host && \
+    $PY tests/nor_store_test.py tests/stage_app/build/host/sttest_host tests/stage_app/build/host/sttest_host_nor \
+    tests/stage_app/build/tests"
 # the same over the computer's Bluetooth link (ble_sysex = true) in the host simulator: tests/blesx_app
 run blesx-app sh -c "$PY tools/build.py tests/blesx_app --host && \
     tests/blesx_app/build/host/bstest_host tests/blesx_app/tests/blesx.txt tests/blesx_app/build/host"

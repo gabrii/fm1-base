@@ -903,6 +903,26 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok; -
  * of n objects that finds n keeps every previous copy); -1 no pool */
 int plat_store_room(void);
 #define PLAT_STORE_MAX 3840u           /* bytes per object */
+/* several pooled objects replaced together, all or none, received in pieces (app.h APP_STORE_STAGE; needs APP_STORE_POOL
+ * and fm1.toml backup = true: device/stage.c). Each new payload goes straight into a free sector of the pool as it
+ * comes, so no RAM holds it, and nothing of it counts until the commit: until then, or after a power cut, every object
+ * is as it was. Main loop only; an erase or a commit holds it as a save does (a commit of 7 objects: up to ~20 erases),
+ * so an app starts neither while it plays. One set at a time.
+ *   int c = plat_stage_open(OBJ_A);                  once an object, then its bytes in any pieces, in any order:
+ *   plat_stage_put(c, 0, p, n); plat_stage_put(c, n, q, m);
+ *   plat_stage_commit(OBJ_A, copy, len, 3);          OBJ_A, OBJ_A + 1, OBJ_A + 2; a length 0: that object none
+ * plat_store_room() counts the sectors being filled as free, since a save (the person's, at the FM-1) that finds no
+ * other takes one: then the set is given up, and so it is when a restore begins. The next put or commit returns < 0 */
+int plat_stage_open(uint32_t obj);     /* a free sector, erased, for obj's next copy: its number; -8 none free; -2 the
+                                        * erase failed */
+int plat_stage_put(uint32_t copy, uint32_t off, const void *src, uint32_t n);   /* n bytes at off of the payload, in erased
+                                        * flash (a byte once), read back: 0; < 0 not: give the set up */
+int plat_stage_commit(uint32_t obj0, const uint8_t *copy, const uint16_t *len, uint32_t n);   /* objects obj0 .. + n - 1
+                                        * (all in APP_BACKUP_OBJS), object obj0 + k from sector copy[k], len[k] bytes: 0
+                                        * all new; 1 decided but the flash refused a write (finished at the next start;
+                                        * until then nothing pooled is saved: -7); < 0 nothing changed */
+void plat_stage_drop(int copy);        /* copy < 0: the set given up; nothing to erase. Else that sector alone (its bytes came
+                                        * wrong): the next plat_stage_open may take it again */
 /* An app may pool some objects (APP_STORE_POOL, APP_STORE_POOL_BASE / _N / _OBJ0 / _OBJN / _OLD: storage.c): those
  * share sectors instead of a pair each, and APP_STORE_MAP's entries for them are not used. APP_STORE_POOL_EMPTY(obj, p,
  * n), if the app defines it: true for an old copy that holds nothing worth a sector (a placeholder of the layout

@@ -790,7 +790,15 @@ static void rs_reload(void)
     app_panic();
     app_backup_restored();
 }
+#if defined APP_STORE_STAGE && FM1B_ERASE_SLICED
+static int rs_rec_erase(void)                       /* (a few objects replaced with the sound on, stage.c: sliced, as their
+                                                     * own erases) */
+{
+    return pe_finish() < 0 ? -8 : data_erase(RS_REC);
+}
+#else
 static int rs_rec_erase(void) { return ota_erase(RS_REC); }
+#endif
 static int rs_rec_prog(uint32_t off, const void *src, uint32_t n) { return ota_prog(RS_REC + off, src, n); }
 static int rs_rec_read(uint32_t off, void *dst, uint32_t n) { return ota_fread(RS_REC + off, dst, n); }
 static int bu_room(void)                            /* the SysEx ring empty: a frame goes in whole; -1: USB gone */
@@ -802,6 +810,19 @@ static int bu_room(void)                            /* the SysEx ring empty: a f
 static int bu_send(const uint8_t *p, uint32_t n) { return ota_wire_send(p, n); }
 static void bu_flush(void) { app_backup_flush(); }
 static void bu_hold(int on) { app_backup_hold(on); }
+#endif
+#ifdef APP_STORE_STAGE
+#if !FM1B_BACKUP
+#error "APP_STORE_STAGE needs backup = true (fm1.toml): a restore's journal commits it"
+#endif
+#include "stage.c"                /* a few pooled objects replaced together, all or none (plat_stage_*) */
+int plat_stage_open(uint32_t obj) { return flash_ok ? stage_open(obj) : -2; }
+int plat_stage_put(uint32_t copy, uint32_t off, const void *src, uint32_t n) { return flash_ok ? stage_put(copy, off, src, n) : -1; }
+int plat_stage_commit(uint32_t obj0, const uint8_t *copy, const uint16_t *len, uint32_t n)
+{
+    return flash_ok ? stage_commit(obj0, copy, len, n) : -1;
+}
+void plat_stage_drop(int copy) { stage_drop(copy); }
 #endif
 #if FM1B_COMPANION
 #include "companion.c"            /* the companion services over USB (docs/COMPANION.md: web/companion, tools/fm1_companion.py) */
