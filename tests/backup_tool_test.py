@@ -8,9 +8,10 @@ checks it, each record, its payload in 512s, the tail, then the question and the
 byte for byte, asked with the app's magic (--magic, or KNOWN by the identity; another magic: no answer); a restore sent
 whole and taken only on SEL; playing (STOP FIRST), HOME, a damaged file (nothing sent), another version's (the FM-1
 refuses it), another firmware's on a KNOWN one (nothing sent), a firmware's own tool (a Kind: its identity, its
-version), an FM-1 that stops asking. FakeFM1 and Link are what tests/backup_record.py and a firmware's own tests
-import.
+version), an FM-1 that stops asking, M-VAVE's firmware (no backup asked of it). FakeFM1 and Link are what
+tests/backup_record.py and a firmware's own tests import.
     python3 tests/backup_tool_test.py IMAGE"""
+import contextlib
 import io
 import os
 import queue
@@ -195,6 +196,12 @@ def main(img_path):
     dev = FakeFM1(img)
     ok(run(["backup", path + "x", "--magic", "PLYB"], dev) == I.EXIT["stopped"] and not os.path.exists(path + "x"),
        "another magic: the FM-1 does not answer (exit 4), nothing written")
+    for identity in ("FM-1_016", "FM1_OFFICIAL_OPEN"):
+        dev, err = FakeFM1(img, identity=identity, port="FM-1"), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = run(["backup", path + "x", "--magic", "TSTB"], dev)
+        ok(rc == I.EXIT["model"] and not dev.backups and not os.path.exists(path + "x") and "M-Flasher" in err.getvalue(),
+           f"M-VAVE's firmware ({identity}): exit 6, M-Flasher named, nothing asked")
     polly = B.build(objs, magic=b"PLYB", version=2)
     dev = FakeFM1(polly, identity="FM-1_300", port="Polly FM-1")
     ok(run(["backup", path + "p"], dev) == 0 and open(path + "p", "rb").read() == polly,
