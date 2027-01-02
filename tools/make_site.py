@@ -90,7 +90,7 @@ def backup_values(app, conf):
     name = conf.get("name", Path(app).name)
     return {"NAME": name, "ID": conf.get("id_prefix", ""), "MAGIC": magic, "BACKUP_VERSION": v.group(1),
             "BACKUP_VERSION_MIN": (vmin or v).group(1),
-            "EXT": conf.get("backup_ext", "bak"), "HOLDS": conf.get("backup_holds", f"everything {name} saves"),
+            "EXT": conf.get("backup_ext", "bak"), "HOLDS": conf.get("backup_holds", f"everything {name} keeps"),
             "EXTRA": "", "EXTRAS_JS": "const EXTRAS = [];",
             "TERMINAL": "You can also back up from a terminal. Run <code>python3 tools/fm1_backup.py</code> in fm1-base's "
                         "repository. It does the same, and makes the same files."}
