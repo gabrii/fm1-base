@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import fm1_install as I  # noqa: E402
 
 I.DELAY.update(open=0, start=0.01, start_fast=0.01, fast_hello=0.05, reply=0, loader=0.01, reboot=0.01, retry=0.02, poll=0.05, hs=0.1, hs_full=0.1,
-               idle_check=0.4, idle_write=0.4, wait_loader=2, wait_reboot=2)
+               idle_check=0.4, idle_write=0.4, wait_loader=2, wait_reboot=2, give_up=0.1)
 failed = 0
 
 
@@ -68,7 +68,8 @@ class FakeFM1:
     """a MIDI backend with one FM-1 on it"""
 
     def __init__(self, image, identity="FM-1_015", name="FM-1", unplug_after=None, after_write="FM-1_900",
-                 stall_after=None, bad_addr=None, refuse_arm=False, new_ota=(), jedec=0):
+                 stall_after=None, bad_addr=None, refuse_arm=False, new_ota=(), jedec=0, sectors=None):
+        self.sectors = sectors                  # a loader with the fast install, which writes so many 4 KiB sectors
         self.image, self.unplug_after, self.after_write = image, unplug_after, after_write
         self.new_ota, self.jedec = set(new_ota), jedec   # identities whose ota.c cuts the plain answer; bsp#29's bytes
         self.refuse_arm, self.armed, self.arms = refuse_arm, False, []
@@ -117,6 +118,8 @@ class FakeFM1:
             self.hs_full += 1
             if new:
                 self.ident(self.identity)
+        elif d == I.FAST_HELLO and self.sectors and self.identity.startswith("ota-"):
+            self.tx(d)
         elif d == I.UPGRADE:
             if self.identity.startswith("FM1_") and not self.armed:
                 return                          # Open ignores an update it was not armed for
@@ -125,12 +128,17 @@ class FakeFM1:
             self.queue = ([(first + k * 512, 512) for k in range(6)] + [(I.FINISH_WRITE, 8)]
                           if self.identity.startswith("ota-")
                           else [(0, 64), (0x40, 160), (0x1000, 512), (I.FINISH_CHECK, 8)])
+            if self.sectors and self.identity.startswith("ota-"):
+                table = I.TABLE + 0x400, (len(self.image) - 0x400) // I.FAST_CHUNK * 6
+                self.queue = [table, *((0x4400 + k * I.FAST_CHUNK, I.FAST_CHUNK) for k in range(self.sectors)),
+                              (I.FINISH_WRITE, 8)]
             self.next()
         elif self.waiting:
             u = I.unpack7(d[1:-1])
             addr, n = self.waiting
             fin = addr >= I.FINISH_CHECK
-            want = b"success\0" if fin else self.image[addr:addr + n]
+            want = (b"success\0" if fin else self.image[addr:addr + n] if addr < I.TABLE else
+                    I.sector_table(self.image, addr - I.TABLE, n // 6))
             if u[14:14 + len(want)] != want or len(u) != 15 + len(want):
                 self.bad += 1
             self.waiting = None
@@ -142,9 +150,13 @@ class FakeFM1:
                 return
             if addr == I.FINISH_CHECK:
                 threading.Timer(0.05, self.boot, ("ota-FM-1_900", "Felucca Update")).start()
+            elif n == I.FAST_CHUNK and self.bad:
+                pass                            # not what its table says: it gives up and waits
             elif addr == I.FINISH_WRITE:
                 threading.Timer(0.05, self.boot, (self.after_write, "Felucca")).start()
             else:
+                if n == I.FAST_CHUNK:
+                    self.tx(I.frame(I.CHECK_CMD, bytes([(addr - 0x4400) // n + 1, 0, self.sectors, 0])))
                 self.next()
 
     def open_cmd(self, cmd, data):
@@ -321,6 +333,16 @@ def errors():
     dev = FakeFM1(image, identity="XY-9_001", name="usb-midi")
     rc, out, err = cli([p, "--yes"], dev)
     ok(rc == 6 and dev.upgrades == 0, "another model -> exit 6, nothing sent")
+
+    raw = package(size=0x400 + 8 * I.FAST_CHUNK)      # (flash.bin to 0x8000: four sectors for a loader to write)
+    fast = pkgfile("fast.fwsc", raw)
+    dev = FakeFM1(I.logical_image(raw), identity="ota-FM-1_900", name="Felucca Update", sectors=4)
+    rc, out, err = cli([fast, "--yes"], dev)
+    ok(rc == 0 and dev.bad == 0 and "fast install" in out, "a loader that waits for this package, the fast install -> finished")
+    dev = FakeFM1(I.logical_image(raw), identity="ota-FM-1_900", name="Felucca Update", sectors=3)
+    rc, out, err = cli([fast, "--yes"], dev)
+    ok(rc == 6 and "still waits for the rest of another install" in err and dev.served == 3 and dev.identity == "ota-FM-1_900",
+       "a loader that waits for a shorter package -> exit 6 at its first 0x32, still waiting")
 
     class Stuck(FakeFM1):          # the loader never shows up
         def boot(self, identity, name):

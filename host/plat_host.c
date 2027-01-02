@@ -2433,7 +2433,9 @@ const struct plat_cache_ram *plat_cache_ram(void)
 }
 
 /* -------------------------------------------------------------- app --- */
+#ifndef ANN_NAME                                        /* (as device/unity.c) */
 #define ANN_NAME APP_NAME " " APP_VERSION
+#endif
 #include "ann_words.h"                                  /* the words file's link (tools/gen_words.py) */
 #include "announce.c"
 /* what the reader is told: every SAY to stdout with "said:" (listen), and kept for the "said" check */

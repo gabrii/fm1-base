@@ -8,9 +8,10 @@ checks it, each record, its payload in 512s, the tail, then the question and the
 byte for byte, asked with the app's magic (--magic, or KNOWN by the identity; another magic: no answer); a restore sent
 whole and taken only on SEL; playing (STOP FIRST), HOME, a damaged file (nothing sent), another version's (the FM-1
 refuses it), another firmware's on a KNOWN one (nothing sent), a firmware's own tool (a Kind: its identity, its
-version), an FM-1 that stops asking. FakeFM1 and Link are what tests/backup_record.py and a firmware's own tests
-import.
+version), an FM-1 that stops asking, M-VAVE's firmware (no backup asked of it). FakeFM1 and Link are what
+tests/backup_record.py and a firmware's own tests import.
     python3 tests/backup_tool_test.py IMAGE"""
+import contextlib
 import io
 import os
 import queue
@@ -59,9 +60,9 @@ class FakeFM1:
     """an FM-1 whose app keeps image's objects: its magic, version and count are the image's (the app's own)"""
 
     def __init__(self, image, identity="FM-1_1100", playing=False, answer=True, stall_after=None, flags=0,
-                 port="TEMPLATE FM-1"):
+                 port="TEMPLATE FM-1", late=False):
         self.image, self.identity, self.playing, self.answer = image, identity, playing, answer
-        self.stall_after, self.flags, self.port = stall_after, flags, port
+        self.stall_after, self.flags, self.port, self.late = stall_after, flags, port, late
         self.magic, self.version, self.nobj = image[:4], *struct.unpack_from("<HH", image, 4)
         self.req, self.asked, self.pull, self.wanted, self.reads, self.backups = None, 0, None, None, 0, 0
 
@@ -118,6 +119,14 @@ class FakeFM1:
         self.asked += 1
         if self.answer is not True:                # False: HOME; else the FM-1's code (B.TIMEOUT: nobody answered)
             yield (B.FAIL_ADDR | (self.answer or B.DECLINED), 8)
+            return
+        if self.late:                              # rs_rewrite: no room to stage, so erased, then fetched again
+            self.image = None
+            if self.late == "outside":
+                yield (len(got), 8)
+                return
+            yield (16, 8)
+            yield (B.FAIL_ADDR | 8, 8)
             return
         self.image = bytes(got)
         yield (B.OK_ADDR, 8)
@@ -195,6 +204,12 @@ def main(img_path):
     dev = FakeFM1(img)
     ok(run(["backup", path + "x", "--magic", "PLYB"], dev) == I.EXIT["stopped"] and not os.path.exists(path + "x"),
        "another magic: the FM-1 does not answer (exit 4), nothing written")
+    for identity in ("FM-1_016", "FM1_OFFICIAL_OPEN"):
+        dev, err = FakeFM1(img, identity=identity, port="FM-1"), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = run(["backup", path + "x", "--magic", "TSTB"], dev)
+        ok(rc == I.EXIT["model"] and not dev.backups and not os.path.exists(path + "x") and "M-Flasher" in err.getvalue(),
+           f"M-VAVE's firmware ({identity}): exit 6, M-Flasher named, nothing asked")
     polly = B.build(objs, magic=b"PLYB", version=2)
     dev = FakeFM1(polly, identity="FM-1_300", port="Polly FM-1")
     ok(run(["backup", path + "p"], dev) == 0 and open(path + "p", "rb").read() == polly,
@@ -261,6 +276,15 @@ def main(img_path):
     dev = FakeFM1(other, stall_after=5)
     ok(run(["restore", path, "--yes"], dev) == I.EXIT["stopped"] and dev.image == other,
        "the FM-1 stops asking: exit 4, nothing changed")
+    dev = FakeFM1(other, answer=False)
+    run(["restore", path, "--yes"], dev)
+    for what, k, code in (("stops asking", {"stall_after": dev.reads - 1}, I.EXIT["stopped"]), ("fails", {}, 1),
+                          ("asks outside the file", {"late": "outside"}, I.EXIT["badreq"])):
+        dev, err = FakeFM1(other, **{"late": True, **k}), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = run(["restore", path, "--yes"], dev)
+        ok(rc == code and dev.image is None and "only a part" in err.getvalue() and "othing changed" not in err.getvalue(),
+           f"no room to stage, {what} after SEL: a part of it is there, said so")
     dev = FakeFM1(other)
     ok(run(["restore", path], dev, ask=lambda p: False) == 1 and dev.req is None,
        "not confirmed here: cancelled, nothing sent")

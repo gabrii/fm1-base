@@ -8,7 +8,8 @@
 //  2. against a simulated FM-1 in JS (backup.c's 128-byte frames and end frame, restore_rx()'s reads: the head, each
 //     record, its payload in 512s, the tail, the question, the result) on the device's own image (tests/backup_test.c):
 //     a backup byte for byte, a restore byte for byte, STOP FIRST, HOME, a damaged file, an older version's and
-//     another firmware's (nothing sent), another firmware on the FM-1, an FM-1 that stops asking, a lost frame.
+//     another firmware's (nothing sent), another firmware on the FM-1, an FM-1 that stops asking, a lost frame;
+//  3. the page's own words on what a backup holds.
 // (From Polly's.)
 //   node tests/backup_page_test.mjs TRANSCRIPT.json
 import fs from "fs";
@@ -19,7 +20,7 @@ import { fileURLToPath } from "url";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 // fm1ports.js as tools/make_site.py inlines it (strip_module: no export, no import)
 const PORTS_JS = fs.readFileSync(path.join(root, "web/fm1ports.js"), "utf8").replace(/^export\s+/gm, "").replace(/^import .*?;\n/gm, "");
-const FILL = { NAME: "Template", ID: "FM-1_11", MAGIC: "TSTB", BACKUP_VERSION: "3", BACKUP_VERSION_MIN: "2", EXT: "bak", HOLDS: "everything", EXTRA: "", EXTRAS_JS: "const EXTRAS = [];", TERMINAL: "", PORTS_JS };
+const FILL = { NAME: "Template", ID: "FM-1_11", MAGIC: "TSTB", BACKUP_VERSION: "3", BACKUP_VERSION_MIN: "2", EXT: "bak", HOLDS: "everything Template keeps", EXTRA: "", EXTRAS_JS: "const EXTRAS = [];", TERMINAL: "", PORTS_JS };
 let html = fs.readFileSync(path.join(root, "web/backup/index.html"), "utf8");
 html = html.replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (k in FILL ? FILL[k] : m));
 const unfilled = html.match(/\{\{[A-Z_]+\}\}/g);
@@ -90,7 +91,7 @@ function devFrame(cmd, body) {                                  // backup.c's bu
 }
 class FakeFM1 {                                                // its app's magic, version, count: its image's
   constructor(image, o = {}) {
-    Object.assign(this, { image, identity: "FM-1_1100", playing: false, answer: true, stallAfter: null, dropFrame: null }, o);
+    Object.assign(this, { image, identity: "FM-1_1100", playing: false, answer: true, late: false, stallAfter: null, unplug: false, failAfter: 0, outside: false, dropFrame: null }, o);
     this.magic = Buffer.from(image.subarray(0, 4)).toString("latin1"); this.version = image[4] | image[5] << 8; this.nobj = image[6] | image[7] << 8;
     this.req = null; this.asked = 0; this.reads = 0; this.q = []; this.lost = false;
   }
@@ -129,6 +130,17 @@ class FakeFM1 {                                                // its app's magi
     yield [PB.ASK_ADDR, 8];
     this.asked++;
     if (this.answer !== true) { yield [(PB.FAIL_ADDR | (this.answer || PB.DECLINED)) >>> 0, 8]; return; }   // false: HOME; else the FM-1's code
+    if (this.late) {                                           // rs_rewrite: no room to stage, so erased, then fetched again
+      this.image = null;
+      if (this.outside) { yield [g.length, 8]; return; }
+      for (let i = 0, at = 16; i < this.nobj; i++) {
+        const r = yield [at, 8], ln = r[2] | r[3] << 8;
+        at += 8;
+        for (let k = 0; k < ln; k += 512) yield [at + k, Math.min(512, ln - k)];
+        at += ln;
+        if (this.failAfter) { yield [(PB.FAIL_ADDR | this.failAfter) >>> 0, 8]; return; }
+      }
+    }
     this.image = g;
     yield [PB.OK_ADDR, 8];
   }
@@ -170,7 +182,7 @@ class FakeFM1 {                                                // its app's magi
     if (this.pull && this.wanted && u.length >= 15 && u[2] === 0x30) {
       const [addr, n] = this.wanted;
       if (u32(u, 7) !== addr || (u[11] | u[12] << 8) !== n) return;
-      if (this.stallAfter !== null && ++this.reads > this.stallAfter) return;
+      if (this.stallAfter !== null && ++this.reads > this.stallAfter) { this.lost = this.unplug; return; }
       this.next(Uint8Array.from(u.slice(14, 14 + n)));
     }
   }
@@ -248,6 +260,11 @@ const resealed = (b) => {                                      // its CRCs right
   const e = await err(connect(dev));
   check(e && e.code === "model" && /not Template/.test(e.message), "another firmware on the FM-1 (X0X's identity): refused");
 }
+for (const identity of ["FM-1_016", "FM1_OFFICIAL_OPEN"]) {
+  const e = await err(connect(new FakeFM1(other, { identity })));
+  check(e && e.code === "model" && e.message.includes(identity) && /can't save what that firmware keeps/.test(e.message) && e.message.includes("M-Flasher for the web"),
+        `M-VAVE's firmware on the FM-1 (${identity}): said that this page can't save it, and what can`);
+}
 {
   const dev = new FakeFM1(img, { identity: "FM-1_11000300", newOta: true });
   const c = await connect(dev);
@@ -270,6 +287,21 @@ const resealed = (b) => {                                      // its CRCs right
   const dev = new FakeFM1(other, { stallAfter: 5 });
   const e = await err(PB.restore((await connect(dev)).link, img));
   check(e && e.code === "stopped" && same(dev.image, other), "the FM-1 stops asking: stopped, nothing changed");
+}
+{
+  // no room to stage (backup.c rs_late): after SEL what was there is erased and the file is asked for again
+  const back = new FakeFM1(other, { late: true });
+  let asked = 0;
+  const code = await PB.restore((await connect(back)).link, img, (w) => { if (w === "ask") asked++; });
+  check(code === 0 && same(back.image, img) && asked === 1, "no room to stage: restored, asked once");
+  const count = (await (async () => { const d = new FakeFM1(other, { late: true, answer: false, stallAfter: 1e9 }); await PB.restore((await connect(d)).link, img); return d.reads; })());
+  for (const [what, o, code2] of [["the cable out", { unplug: true, stallAfter: count }, "lost"], ["it stops asking", { stallAfter: count }, "stopped"],
+                                  ["its flash fails", { failAfter: 8 }, "partly"], ["it asks outside the file", { outside: true }, "badreq"]]) {
+    const dev = new FakeFM1(other, { late: true, ...o });
+    const e = await err(PB.restore((await connect(dev)).link, img));
+    check(e && e.code === code2 && dev.image === null && /only a part/.test(e.message) && !/Nothing changed/.test(e.message),
+          `... ${what} after SEL: a part of it is there, said so (${e && e.message})`);
+  }
 }
 {
   const dev = new FakeFM1(img, { dropFrame: 3 });
@@ -394,6 +426,17 @@ const resealed = (b) => {                                      // its CRCs right
   check(same(sp.image, part) && sp.sections.length === 1, "... the sections after such a backup found");
   const r = await PB.backup((await connect(new FakeFM1(part))).link);
   check(same(r.image, part), "... a backup with them kept as it came");
+}
+
+// ---------------------------------------------------------------- 3. the page's words, above where it says what happens
+{
+  const top = html.slice(html.indexOf("<h1>"), html.indexOf('id="statusBox"')).replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  check(top.includes("A backup holds only what Template keeps. It isn't a copy of the whole FM-1, and this page can't save what M-VAVE's own firmware keeps."),
+        "the page's top: a backup is Template's alone, not the whole FM-1");
+  const src = html.slice(html.indexOf("const esc ="), html.indexOf("\n", html.indexOf("const errHtml ="))), errHtml = new Function(src + "; return errHtml;")();
+  const e = await err(connect(new FakeFM1(other, { identity: "FM-1_016" }))), link = /<a href="(https:[^"]+)">M-Flasher\s+for the web<\/a>/;
+  check(e && errHtml(e).match(link)?.[1] === html.match(link)?.[1] && /not &lt;b&gt;/.test(errHtml({ message: "not <b>" })),
+        "the message for other firmware: M-Flasher for the web is a link there, the same as at the top, and nothing else is");
 }
 console.log(fails ? `backup page test FAILED (${fails})` : "backup page test passed");
 process.exit(fails ? 1 : 0);
