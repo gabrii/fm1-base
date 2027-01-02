@@ -197,6 +197,8 @@ run storage-pool-bounce sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unuse
     -o $OUT/storage_pool_bounce_test tests/storage_pool_test.c && $OUT/storage_pool_bounce_test"
 # plat_headphones' debounce (device/plat_hp.c) over a simulated jack: a plug's bounce gives one change, 100 ms on
 run hp sh -c "$CC -std=c99 -Wall -Wextra -Werror -O2 -Idevice -o $OUT/hp_test tests/hp_test.c && $OUT/hp_test"
+# the built-in speaker's mono mix (device/spk_mono.h, fm1.toml speaker_mono)
+run spk-mono sh -c "$CC -std=c99 -Wall -Wextra -Werror -O2 -Idevice -o $OUT/spk_mono_test tests/spk_mono_test.c && $OUT/spk_mono_test"
 run fastmath sh -c "$CC -O2 -w -o $OUT/fastmath_test tests/fastmath_test.c -lm && $OUT/fastmath_test"
 run outside-hosts "$PY" tests/outside_hosts_test.py
 # the tools that find the FM-1 by its port name (fm1_remote.py, fm1_debug.py): FM1-XXXX, the old Optimist, not other gear
