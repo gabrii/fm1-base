@@ -72,6 +72,9 @@ void plat_bta_job(void) {}
 void plat_bta_job_keep(int on) { (void)on; }
 uint32_t plat_bta_job_inline(void) { return 0; }
 #endif
+#if FM1B_SPEAKER_MONO
+#include "spk_mono.h"                               /* the built-in speaker's mono mix */
+#endif
 #include "uac_mix.h"                                /* the USB recording, the computer's audio, in that order */
 #include "fm1_flash_ok.h"                          /* the flash parts the storage may use (FM1B_FLASH_JEDEC_OK) */
 static void render_block(int32_t *o)                /* ALNK0: one half, measured */
@@ -141,6 +144,9 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
                 for (i = 0; i < 2u * REND_FRAMES; i++)
                     o[2u * k + i] = 0;
             }
+#if FM1B_SPEAKER_MONO
+            spk_mono(o + 2u * k, REND_FRAMES, plat_headphones() == 0);   /* (the speaker: both channels) */
+#endif
         }
     }
     us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
