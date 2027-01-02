@@ -15,8 +15,10 @@
 // only for the sectors that differ, 4 KiB at a time (a cut-off install resumes: what was written is skipped); it says
 // how far it compared with cmd 0x32 [sectors compared, all]. A loader that says nothing gets the classic protocol,
 // unchanged; a package without a Felucca loader (M-VAVE's firmware: M-VAVE's loader) never hears the hello.
+// Before any of this the loader is asked where it ends (loaderEnds): it writes only up to there, whatever it's given.
 
 import { PORT_NAMES, usualName, livePorts, outputFor, pairs, askAll, IS_BLUETOOTH } from "./fm1ports.js";
+import { ufwEntries } from "./fm1pkg.js";
 
 const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
 // the handshake with the one-byte body 01 (00 59 11, length 1, 01, checksum FE): a firmware on felucca-bsp's chip/ota.c
@@ -28,6 +30,7 @@ const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
 const MAXDATA = 512;
 const FAST_CMD = 0x31, CHECK_CMD = 0x32, FAST_CHUNK = 4096, TABLE = 0xD0000000, TABLE_END = 0xE0000000;
 const APP_SECTOR = 4;                            // flash.bin's first sector of the app area (0x4000), all the loader writes
+const HEAD = 0x400;                              // the UFW header and its list of parts, as the loader reads them
 const LOADER_MARK = [..."FELUCCA-LOADER-1"].map((c) => c.charCodeAt(0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Linux and ChromeOS: a 4 KiB answer of the fast install is a 4.7 KB SysEx message, and ALSA's sequencer drops what does
@@ -268,15 +271,78 @@ async function fastHello(link) {
   return false;
 }
 
-// a fast session left: what the loader still asks is answered with zeros, which its table refuses, and it gives the session
-// up with nothing written. Left alone it would ask for 15 s more, and an install begun in those would go on with it, then
-// with the classic one: no cmd 0x32 to tell whose loader it is
+// an install left: what the loader still asks is answered with zeros, which its checks refuse, and it gives the install
+// up with nothing more written. Left alone it would ask for 15 s more
 async function giveUp(link) {
   for (;;) {
     const pkt = await link.read(1000), r = pkt && parseRequest(pkt);
     if (!pkt || (r && r.addr >= TABLE_END)) return;
     if (r) link.send(response(r.addr, new Array(r.len).fill(0), r.fl));
   }
+}
+
+// the header of a package with a firmware at off that ends at end, and a CRC16 that isn't that firmware's: a question
+// (loaderEnds), never an install
+function questionHead(image, off, end) {
+  const cipher = (b) => { for (let i = 0, k = 0xFFFF; i < b.length; i++) { b[i] ^= k & 0xFF; k = ((k << 1) ^ (k & 0x8000 ? 0x1021 : 0)) & 0xFFFF; } return b; };
+  const le16 = (v) => [v & 0xFF, v >> 8], head = new Uint8Array(HEAD), h = head.subarray(0, 0x40), part = head.subarray(0x40, 0x90);
+  part.set([...le16(ufwCrc16(image.subarray(off, off + end)) ^ 1), 0, 0, ...le32(off), ...le32(end)], 4);
+  cipher(part);
+  h.set([...le16(ufwCrc16(part)), ...le32(off + end), 1], 2);
+  h.set(le16(ufwCrc16(h.subarray(2))));
+  cipher(h);
+  return head;
+}
+
+// where the loader ends against this package's firmware, asked with nothing erased or written: "below" it (it would cut
+// it short), "here", "above" (it refuses it), or null when it can't be told. "kept": it's still in a fast install from
+// before an unplugged cable, and goes on with it; each sector is checked against the table it has, so another package's
+// makes it give up.
+// A loader reads the header and gives up when the firmware in it is shorter than its own; else it asks for the first
+// bytes of the app area, and gives up when they are no app's head for its chip. Before that it erases nothing, and more
+// it never gets here. The first question is a firmware one sector shorter than this one, the second one as long.
+// That it gave up shows when it begins with the next upgrade command (a flag in every loader, heard during an install
+// too). A message that was lost is asked for again after 5 s instead: a beginning that late isn't an answer
+async function loaderEnds(link, image, pause) {
+  const fw = ufwEntries(image)[0], min = APP_SECTOR * FAST_CHUNK;
+  if (!fw || fw.off < HEAD || fw.len % FAST_CHUNK || fw.len <= min || fw.off + fw.len > image.length) return null;
+  const heads = [fw.len - FAST_CHUNK, fw.len].map((end) => questionHead(image, fw.off, end));
+  const until = Date.now() + 25000;              // (an install that was cut off just now may ask for 15 s)
+  let k = -1, read = 0, heard = Date.now();      // the question, when its header was sent whole (0: not yet)
+  const answer = async (r, data) => { if (pause) await sleep(pause); link.send(response(r.addr, data, r.fl)); };
+  link.drain();
+  link.send(UPGRADE);
+  while (Date.now() < until && !link.lost) {
+    const pkt = await link.read(1000), r = pkt && parseRequest(pkt);
+    if (!pkt) {
+      if (Date.now() - heard > 6000) return null;
+      link.send(UPGRADE);
+      continue;
+    }
+    heard = Date.now();
+    if (!r) continue;
+    if (r.addr >= TABLE_END) return null;        // (all written already, and its last question: serve has the answer)
+    if (r.addr === 0) {
+      k = read && Date.now() - read < 2500 ? k + 1 : Math.max(read ? 0 : k, 0);
+      read = 0;
+      if (k === heads.length) { await answer(r, new Array(r.len).fill(0)); return "above"; }
+    }
+    if (r.addr === fw.off + min && r.len === 32) {
+      await answer(r, new Array(r.len).fill(0x55));   // (no head, whatever the chip's key)
+      if (read) return k ? "here" : "below";
+      k = -1;
+    } else if (k >= 0 && r.addr + r.len <= HEAD) {
+      await answer(r, heads[k].subarray(r.addr, r.addr + r.len));
+      if (r.addr + r.len === HEAD && !read) {
+        read = Date.now();
+        if (!k) link.send(UPGRADE);              // (the next question; after the last one only if it stays silent)
+      }
+    } else if (r.len === FAST_CHUNK && r.addr + r.len <= image.length) {
+      await answer(r, image.subarray(r.addr, r.addr + r.len));
+      return "kept";
+    }
+  }
+  return null;
 }
 
 // send a command -> the payload of its reply, or null
@@ -556,17 +622,16 @@ export class Updater {
   // before; in the fast install step("write", served, bytes, pct) with pct the share of the app area compared or
   // written (0..99, never back), and step("mode", "fast" | "classic") first.
   // A loader writes up to where its own package's app area ends, whatever package it is given: a longer one is cut short
-  // and doesn't start, with no loader left. A waiting one may be another package's (another firmware's, edition's or
-  // version's): in the fast install its cmd 0x32 says how many sectors it writes, and another number than this package's
-  // stops it there (unfinished). By then it has written the first few sectors; the package it waits for writes them again.
-  // A fast session it kept and then gives up was another package's too: stopped before the classic one that follows
+  // and doesn't start, with no loader left; a shorter one is refused without a word. A waiting one may be another package's
+  // (another firmware's, edition's or version's), and another FM-1's can turn up while this one restarts. So each is asked
+  // first (loaderEnds; not M-VAVE's, which isn't known to give up), and nothing is written when it's another's
+  // (unfinished). When it couldn't be told, the fast install's cmd 0x32 still says how many sectors the loader writes:
+  // stopped there, a few are written, and the package it waits for writes them again. A fast install it kept and then
+  // gives up was another package's too: stopped before the classic one that follows
   async write(ota, image, step) {
-    const fast = !this.classic && hasLoader(image) && await fastHello(ota.link);
-    step("mode", fast ? "fast" : "classic");
-    let pct = 0, off = null, n = 0, kept = false;
+    let fast = false, kept = false, pct = 0, off = null, n = 0;
     const show = (p, served, bytes) => { if (p > pct) { pct = p; step("write", served, bytes, pct); } };
     const onRead = (served, bytes, addr, len) => {
-      if (!fast && len === FAST_CHUNK) kept = true;
       if (kept && addr === 0) throw fail("stopped", "the loader gave up the install it was in: press Install again");
       if (addr >= TABLE && addr < TABLE_END) { off = addr - TABLE; n = Math.floor(len / 6); }
       else if (off !== null) { if (n && addr >= off) show(Math.min(99, Math.floor(((Math.floor((addr - off) / FAST_CHUNK) + 1) * 100) / n)), served, bytes); }
@@ -577,12 +642,20 @@ export class Updater {
       if (n && total !== mine) throw fail("unfinished", `the loader writes ${total} sectors, this package has ${mine}: it waits for another one`);
       if (total) show(Math.min(99, Math.floor((k * 100) / total)), 0, 0);
     };
-    ota.link.send(UPGRADE);
-    await sleep(fast ? 50 : 2000);
     try {
+      const ends = IS_MVAVE_LOADER(ota.id) ? null : await loaderEnds(ota.link, image, this.pause);
+      kept = ends === "kept";
+      if (ends === "below" || ends === "above") throw fail("unfinished", `the loader ends ${ends} this package: it waits for another one, nothing was written`);
+      if (ends === "here") await sleep(20);      // (it takes one message at a time)
+      fast = kept || (!this.classic && hasLoader(image) && await fastHello(ota.link));
+      step("mode", fast ? "fast" : "classic");
+      if (!kept) {
+        ota.link.send(UPGRADE);
+        await sleep(fast ? 50 : 2000);
+      }
       return await this.serve(ota.link, image, 0xF0000000, 180000, onRead, { loader: true, fast, onCheck });
     } catch (e) {
-      if (fast || kept) await giveUp(ota.link);
+      if (fast || e.code === "unfinished") await giveUp(ota.link);
       throw e;
     } finally { ota.link.close(); }
   }
