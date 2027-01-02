@@ -1047,13 +1047,13 @@ static void test_sysex_gone(void)
     c_att((const uint8_t[]){0x12, 15, 0, 1, 0}, 5, &r);
     sx_write(f, 5);                            /* (half a frame, no F7, then the link goes) */
     c_events(2);
-    ok = ok && bs.on;
+    ok = ok && bs.n;
     sx_write(f, sx_make(f, 10, 2));
     c_event();
     ok = ok && bs.ready;
     c_ctrl(d, 2);
     c_event();
-    check("sysex: a frame that waits when its link goes is dropped", ok && !bs_frame(&p, &n) && !bs.ready && !bs.on);
+    check("sysex: a frame that waits when its link goes is dropped", ok && !bs_frame(&p, &n) && !bs.ready && !bs.n);
 }
 #endif
 

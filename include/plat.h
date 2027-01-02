@@ -1255,6 +1255,8 @@ int app_stats_quiet(void);
  *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB (and, with fm1.toml
  *                   ble_sysex, from the computer's Bluetooth link) the platform does not take
  *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
+ *   APP_BLE_SYSEX_AT (no function) an attribute for the 240 bytes a frame from Bluetooth waits in: the section .cache_ram,
+ *                   in an app that stops when plat_cache_ram's test failed. Without it: main RAM
  *   APP_SYSEX_BYTE  void app_sysex_byte(uint8_t b)   every byte of a SysEx from USB, F0 and F7 too (realtime bytes
  *                   left out; another status inside ends the frame, unseen here), as it comes: an app's own frames longer
  *                   than APP_SYSEX's (640 bytes between F0 and F7; a DX7 bank is 4104). In the USB interrupt: keep it short.

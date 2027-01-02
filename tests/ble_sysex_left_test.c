@@ -29,7 +29,7 @@ int main(void)
     memset(f, 1, sizeof f);
     f[0] = 0xF0, f[1] = 0x7D, f[2] = 0x46, f[3] = 0x4C, f[235] = 0xF7;
     for (n = 5; n <= sizeof lcp; n++)                    /* each length of its last packet */
-        assert(!feed(lcp, n - 1u) && !feed(&lcp[sizeof lcp - 1u], 1) && !bs_frame(&p, &q) && !bs.on);
+        assert(!feed(lcp, n - 1u) && !feed(&lcp[sizeof lcp - 1u], 1) && !bs_frame(&p, &q) && !bs.n);
     for (int i = 0; i < 2; i++) {
         assert(feed(f, sizeof f) == 79 && bs_frame(&p, &n) && n == 234 && !memcmp(p, &f[1], n));
         assert(!feed(lcp, sizeof lcp) && !feed(lcp, sizeof lcp));
