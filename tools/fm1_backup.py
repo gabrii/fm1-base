@@ -13,9 +13,9 @@ on while it is backed up (what is not saved yet is left out then: stop first to 
 request with its app's magic (app.h APP_BACKUP_MAGIC, 4 letters: Polly's PLYB): --magic, or known here by the FM-1's
 identity (KNOWN). A restore takes the magic from the file.
 
-It isn't a copy of the whole FM-1, and this tool can't back up M-VAVE's firmware, or one without backup. M-Flasher saves
-the FM-1's whole flash, from a computer (https://github.com/tidelands/m-flasher) or a browser
-(https://jvitkauskas.github.io/m-apps/flasher/web/, a beta).
+It isn't a copy of the whole FM-1, and this tool can't back up M-VAVE's firmware. M-Flasher saves the FM-1's whole
+flash, from a computer (https://github.com/tidelands/m-flasher) or from a browser (beta):
+https://jvitkauskas.github.io/m-apps/flasher/web/
 
 A restore replaces all of it. The firmware must be stopped ("STOP FIRST" otherwise). It receives the whole backup and
 checks it (every part's CRC-32, the whole file's) before anything changes, then asks on its screen: RESTORE FROM

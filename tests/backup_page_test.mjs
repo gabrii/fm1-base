@@ -405,7 +405,7 @@ for (const identity of ["FM-1_016", "FM1_OFFICIAL_OPEN"]) {
 // ---------------------------------------------------------------- 3. the page's words, above where it says what happens
 {
   const top = html.slice(html.indexOf("<h1>"), html.indexOf('id="statusBox"')).replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
-  check(top.includes("A backup holds only what Template keeps. It isn't a copy of the whole FM-1, and this page can't save what M-VAVE's own firmware"),
+  check(top.includes("A backup holds only what Template keeps. It isn't a copy of the whole FM-1, and this page can't save what M-VAVE's own firmware keeps."),
         "the page's top: a backup is Template's alone, not the whole FM-1");
   const src = html.slice(html.indexOf("const esc ="), html.indexOf("\n", html.indexOf("const errHtml ="))), errHtml = new Function(src + "; return errHtml;")();
   const e = await err(connect(new FakeFM1(other, { identity: "FM-1_016" }))), link = /<a href="(https:[^"]+)">M-Flasher\s+for the web<\/a>/;
