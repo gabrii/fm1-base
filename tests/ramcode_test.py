@@ -184,6 +184,8 @@ for old, new, what in (
     assert old in ONCE
     errs, _ = ramcode.once(ONCE_SYMS, ONCE.replace(old, new, 1))
     ok(len(errs) == 1 and what in errs[0], f"refused: {what} ({errs})")
+ok(ramcode.once_room(ONCE_SYMS) == 20 and ramcode.once_room(ONCE_SYMS + "\n02000414 g       .text\t00000000 _re_start\n"
+   "02000454 g       .text\t00000000 _re_end") == 64 and ramcode.once_room("") == 0, "the room past the pool: the largest group's")
 errs, notes = ramcode.once("", ONCE)
 ok(errs == [] and notes == [], "no group: nothing checked, nothing said")
 

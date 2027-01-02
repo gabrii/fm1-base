@@ -60,9 +60,9 @@ class FakeFM1:
     """an FM-1 whose app keeps image's objects: its magic, version and count are the image's (the app's own)"""
 
     def __init__(self, image, identity="FM-1_1100", playing=False, answer=True, stall_after=None, flags=0,
-                 port="TEMPLATE FM-1"):
+                 port="TEMPLATE FM-1", late=False):
         self.image, self.identity, self.playing, self.answer = image, identity, playing, answer
-        self.stall_after, self.flags, self.port = stall_after, flags, port
+        self.stall_after, self.flags, self.port, self.late = stall_after, flags, port, late
         self.magic, self.version, self.nobj = image[:4], *struct.unpack_from("<HH", image, 4)
         self.req, self.asked, self.pull, self.wanted, self.reads, self.backups = None, 0, None, None, 0, 0
 
@@ -119,6 +119,14 @@ class FakeFM1:
         self.asked += 1
         if self.answer is not True:                # False: HOME; else the FM-1's code (B.TIMEOUT: nobody answered)
             yield (B.FAIL_ADDR | (self.answer or B.DECLINED), 8)
+            return
+        if self.late:                              # rs_rewrite: no room to stage, so erased, then fetched again
+            self.image = None
+            if self.late == "outside":
+                yield (len(got), 8)
+                return
+            yield (16, 8)
+            yield (B.FAIL_ADDR | 8, 8)
             return
         self.image = bytes(got)
         yield (B.OK_ADDR, 8)
@@ -268,6 +276,15 @@ def main(img_path):
     dev = FakeFM1(other, stall_after=5)
     ok(run(["restore", path, "--yes"], dev) == I.EXIT["stopped"] and dev.image == other,
        "the FM-1 stops asking: exit 4, nothing changed")
+    dev = FakeFM1(other, answer=False)
+    run(["restore", path, "--yes"], dev)
+    for what, k, code in (("stops asking", {"stall_after": dev.reads - 1}, I.EXIT["stopped"]), ("fails", {}, 1),
+                          ("asks outside the file", {"late": "outside"}, I.EXIT["badreq"])):
+        dev, err = FakeFM1(other, **{"late": True, **k}), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = run(["restore", path, "--yes"], dev)
+        ok(rc == code and dev.image is None and "only a part" in err.getvalue() and "othing changed" not in err.getvalue(),
+           f"no room to stage, {what} after SEL: a part of it is there, said so")
     dev = FakeFM1(other)
     ok(run(["restore", path], dev, ask=lambda p: False) == 1 and dev.req is None,
        "not confirmed here: cancelled, nothing sent")

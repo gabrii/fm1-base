@@ -12,6 +12,9 @@
  *     the flash outside the objects never touched
  *   a power cut at every flash write of a restore (a program torn in half): after the next boot (rs_boot) the set is
  *     the old one or the new one, whole, never a mix
+ *   -DBACKUP_TEST_STAGE (the pooled store): a few objects replaced together (device/stage.c), all or none: a power cut at
+ *     every flash write, and at every write of the start after it; a save that needs a sector being filled; a restore
+ *     meanwhile; a flash that refuses writes
  *   backup_test IMAGE_OUT   (the image, for tests/backup_tool_test.py and tests/backup_page_test.mjs) */
 #include <setjmp.h>
 #include <stdint.h>
@@ -38,6 +41,11 @@ enum { OBJ_PROJ, OBJ_PANEL, OBJ_SONGS, OBJ_PAT0, OBJ_KEYS = OBJ_PAT0 + 16, OBJ_N
 #define APP_STORE_POOL_OLD 34u
 #define APP_STORE_POOL_OBJ0 OBJ_SONGS
 #define APP_STORE_POOL_OBJN 18u             /* (the songs, 16 slots and KEYS) */
+#endif
+#ifdef BACKUP_TEST_STAGE
+#define APP_STORE_STAGE
+static int torn, fail_at = -1;                    /* torn: an erase cut off leaves the first (1) or the second (2) half as
+                                                   * it was; fail_at: every flash write from that one on refused */
 #endif
 #ifdef BACKUP_TEST_NOROOM                /* the pool with no room to stage a restore (backup.c rs_late) */
 #define RS_POOL_ROOM 2u
@@ -85,6 +93,14 @@ static int st_erase(uint32_t off)
         printf("erase outside the objects: %#x\n", off);
         exit(1);
     }
+#ifdef BACKUP_TEST_STAGE
+    if (cut_at >= 0 && ops == cut_at && torn)
+        memset(nor + off + (torn == 1 ? 2048 : 0), 0xFF, 2048);
+    if (fail_at >= 0 && ops >= fail_at) {
+        ops++;
+        return -3;
+    }
+#endif
     op();
     memset(nor + off, 0xFF, 4096);
     return 0;
@@ -104,6 +120,12 @@ static int st_prog(uint32_t off, const void *src, uint32_t n)
                                                                  * refuses it as a source, 2026-11-29) */
         printf("programmed straight from the app's buffer: %#x+%u\n", off, n);
         exit(1);
+    }
+#endif
+#ifdef BACKUP_TEST_STAGE
+    if (fail_at >= 0 && ops >= fail_at) {
+        ops++;
+        return -3;
     }
 #endif
     if (cut_at >= 0 && ops == cut_at) {           /* torn: half of it written */
@@ -136,6 +158,9 @@ static void ota_commit(const uint8_t *parm) { (void)parm; }
 uint8_t app_io_buf[ST_PAYLOAD_MAX] __attribute__((aligned(4)));
 #endif
 #include "../device/backup.c"
+#ifdef BACKUP_TEST_STAGE
+#include "../device/stage.c"
+#endif
 
 static int in_store(uint32_t off, uint32_t n)     /* the 18 objects' sectors, the journal record's */
 {
@@ -328,6 +353,237 @@ static void merged(set_t *m, const set_t *a, const set_t *b, uint32_t from)
         memcpy(m->d[i], s->d[i], ST_PAYLOAD_MAX);
     }
 }
+
+#ifdef BACKUP_TEST_STAGE
+/* seven objects in a row replaced: two that were there shorter and longer, two new ones, one gone, two that stay none */
+#define SG0 (OBJ_PAT0 + 1)
+#define SGN 7u
+static const uint16_t sg_len[SGN] = {700, 3840, 1, 0, 2049, 0, 0};
+static const uint16_t sg_was[SGN] = {900, 300, 0, 3840, 0, 5, 0};
+static uint8_t sg_copy[SGN];
+static void sg_store(void)                        /* as it was: those, and others around them */
+{
+    memset(nor + APP_STORE_POOL_BASE, 0xFF, APP_STORE_POOL_OLD * ST_SECTOR);
+    st_erase(RS_REC);
+    st_pool_scan = APP_STORE_POOL_OLD;
+    st_pool_boot();
+    st_staged = st_stuck = 0;
+    save(OBJ_PROJ, 130, 60);
+    save(OBJ_SONGS, 3840, 61);
+    save(OBJ_KEYS, 200, 62);
+    for (uint32_t i = 9; i < 16u; i++)
+        save(OBJ_PAT0 + i, 3000u + i, 70u + i);
+    for (uint32_t k = 0; k < SGN; k++)
+        if (sg_was[k]) {
+            save(SG0 + k, 77, 40u + k);           /* (an older copy of each too) */
+            save(SG0 + k, sg_was[k], 50u + k);
+        }
+}
+static int sg_put(void)                           /* received: in pieces as an app gets them */
+{
+    static uint8_t b[ST_PAYLOAD_MAX];
+    for (uint32_t k = 0; k < SGN; k++) {
+        int c;
+        if (!sg_len[k])
+            continue;
+        if ((c = stage_open(SG0 + k)) < 0)
+            return c;
+        sg_copy[k] = (uint8_t)c;
+        fill(b, sg_len[k], 90u + k);
+        for (uint32_t at = 0; at < sg_len[k]; at += 192u)
+            if (stage_put(sg_copy[k], at, b + at, sg_len[k] - at < 192u ? sg_len[k] - at : 192u))
+                return -1;
+    }
+    return 0;
+}
+static int sg_all(void) { const int rc = sg_put(); return rc ? -100 + rc : stage_commit(SG0, sg_copy, sg_len, SGN); }
+static void power_on(void)
+{
+    st_staged = st_stuck = 0;
+    st_pool_saved = 0;
+    st_pool_scan = APP_STORE_POOL_OLD;
+    rs_boot();
+    st_pool_boot();
+}
+static int keys_are(uint32_t n, uint32_t seed)
+{
+    static uint8_t a[ST_PAYLOAD_MAX], b[ST_PAYLOAD_MAX];
+    fill(b, n, seed);
+    return st_load(OBJ_KEYS, a, sizeof a) == (int)n && !memcmp(a, b, n);
+}
+static void stage_tests(void)
+{
+    static set_t was, want;
+    static uint8_t start[sizeof nor], mid[sizeof nor];
+    volatile int k, j, t, bad, n_old, n_new, nested;   /* (kept over the longjmp of a power cut) */
+    int total, rc, room;
+    cut_at = fail_at = -1;
+    playing = 0, answer = 1;
+    sg_store();
+    snap(&was);
+    memcpy(start, nor, sizeof nor);
+    want = was;
+    for (uint32_t i = 0; i < SGN; i++) {
+        const uint32_t o = SG0 + i - OBJ_PAT0 + 2u;   /* (its place in the backup's list) */
+        want.n[o] = sg_len[i] ? (int)sg_len[i] : -1;
+        fill(want.d[o], sg_len[i], 90u + i);
+    }
+    room = st_pool_room();
+    check("objects together: each in a sector of its own, nothing changed before the commit",
+          !sg_put() && (snap(&now), same(&now, &was)) && __builtin_popcount(st_staged) == 4);
+    check("... they count as room for a save still", st_pool_room() == room);
+    stage_drop(-1);
+    power_on();
+    snap(&now);
+    check("... given up: as before, all of the room there", same(&now, &was) && st_pool_room() == room);
+    bad = 0;
+    for (uint32_t i = 0; i < 3u * APP_STORE_POOL_N; i++) {   /* (a part that comes wrong, over and over) */
+        const int c = stage_open(SG0);
+        bad |= c < 0 || stage_put((uint32_t)c, 0, want.d[0], 100) || __builtin_popcount(st_staged) != 1;
+        stage_drop(c);
+    }
+    snap(&now);
+    check("one of them given up alone: its sector taken again", !bad && !st_staged && same(&now, &was));
+    ops = 0;
+    cut_at = 1 << 30;
+    rc = sg_all();
+    total = ops;
+    cut_at = -1;
+    snap(&now);
+    check("committed: all seven new, the others as they were, the journal empty",
+          !rc && same(&now, &want) && keys_are(200, 62) && nor[RS_REC] == 0xFF && !st_staged);
+    save(SG0, 50, 3);
+    check("... a save after it is the current one", st_load(SG0, now.d[0], 64) == 50 && now.d[0][0] == (uint8_t)(3u * 7u));
+    bad = n_old = n_new = nested = 0;
+    for (t = 0; t < 3; t++)
+        for (k = 0; k < total; k++) {             /* the power cut at every write, and at every write of the next start */
+            int again;
+            torn = t;
+            memcpy(nor, start, sizeof nor);
+            power_on();
+            ops = 0, cut_at = k;
+            if (!setjmp(cut)) {
+                sg_all();
+                bad++;
+                continue;
+            }
+            cut_at = -1;
+            memcpy(mid, nor, sizeof nor);
+            ops = 0, cut_at = 1 << 30;
+            power_on();
+            again = ops;
+            cut_at = -1;
+            snap(&now);
+            const int is_new = same(&now, &want);
+            if ((!is_new && !same(&now, &was)) || !keys_are(200, 62) || nor[RS_REC] != 0xFF)
+                bad++;
+            is_new ? n_new++ : n_old++;
+            for (j = 0; j < again; j++) {
+                memcpy(nor, mid, sizeof nor);
+                ops = 0, cut_at = j;
+                if (!setjmp(cut)) {
+                    power_on();
+                    bad++;
+                    continue;
+                }
+                cut_at = -1;
+                power_on();
+                nested++;
+                snap(&now);
+                if (!same(&now, is_new ? &want : &was) || !keys_are(200, 62) || nor[RS_REC] != 0xFF)
+                    bad++;
+            }
+            if (sg_all() || (snap(&now), !same(&now, &want)))   /* (sent again: there) */
+                bad++;
+        }
+    torn = 0;
+    printf("  %d flash writes, three kinds of torn erase: %d cuts left the old, %d the new; %d more in the next start\n", total,
+           n_old, n_new, nested);
+    check("... a power cut at each write, and at each of the next start: the old or the new, whole", !bad && n_old && n_new && nested);
+
+    /* the person's save goes first */
+    memcpy(nor, start, sizeof nor);
+    power_on();
+    bad = sg_put() != 0;
+    for (k = 0; k < 2; k++) {                     /* room without the sectors being filled: they stay */
+        save(OBJ_KEYS, 300u + (uint32_t)k, 80u + (uint32_t)k);
+        bad |= !st_staged;
+    }
+    check("a save meanwhile takes another sector while there is one", !bad && keys_are(301, 81));
+    {
+        static uint8_t b[ST_PAYLOAD_MAX];
+        int c, last = -1, n = 0;
+        sg_store();                               /* until it finds nothing else: every object there, the rest being filled */
+        for (uint32_t i = 0; i < 16u; i++)
+            if (st_load(OBJ_PAT0 + i, now.d[0], 8) < 0)
+                save(OBJ_PAT0 + i, 1000, 30);
+        snap(&was);
+        while ((c = stage_open(SG0)) >= 0)
+            last = c, n++;
+        check("a full pool: every sector without a current copy given out, then none", n == 6 && c == -8 && st_pool_room() == n);
+        fill(b, 3840, 33);
+        bad = stage_put((uint32_t)last, 0, b, 192);
+        save(OBJ_KEYS, 222, 82);
+        check("... a save takes one of them, and the rest of what came is refused",
+              !bad && keys_are(222, 82) && stage_put((uint32_t)last, 192, b, 192) < 0);
+        sg_copy[0] = (uint8_t)last;
+        {
+            const uint16_t one = 384;
+            check("... and so is the commit", stage_commit(SG0, sg_copy, &one, 1) < 0);
+        }
+        snap(&now);
+        check("... nothing else changed", same(&now, &was) && nor[RS_REC] == 0xFF);
+    }
+
+    /* a restore begins meanwhile */
+    memcpy(nor, start, sizeof nor);
+    power_on();
+    snap(&was);
+    backup(0);
+    memcpy(img, got, got_n);
+    img_n = got_n;
+    save(SG0 + 2, 99, 12);
+    bad = sg_put();
+    rc = restore();
+    bad |= stage_put(sg_copy[0], 0, now.d[0], 1) >= 0 || stage_commit(SG0, sg_copy, sg_len, SGN) >= 0;
+    snap(&now);
+    check("a restore meanwhile: restored, what was being filled refused", !rc && !bad && same(&now, &was));
+
+    /* the flash refuses a write, and all after it */
+    bad = n_old = n_new = 0;
+    sg_store();
+    snap(&was);
+    for (k = 0; k < total; k++) {
+        memcpy(nor, start, sizeof nor);
+        power_on();
+        ops = 0, cut_at = 1 << 30, fail_at = k;
+        rc = sg_all();
+        snap(&now);
+        if (rc == 1) {                            /* decided: no save until it is finished */
+            fail_at = cut_at = -1;
+            bad += st_save(SG0, now.d[0], 10) != -7 || st_revert(SG0) != -7 || stage_open(SG0) != -2;
+            n_new++;
+        } else {
+            bad += rc >= 0 ? !same(&now, &want) : !same(&now, &was);
+            n_old += rc < 0;
+        }
+        fail_at = cut_at = -1;
+        power_on();
+        snap(&now);
+        bad += !same(&now, rc < 0 ? &was : &want);
+    }
+    printf("  a flash that stops writing: %d times nothing changed, %d times finished at the next start\n", n_old, n_new);
+    check("a flash that refuses writes from any one on: told, and the old or the new", !bad && n_old && n_new);
+    memcpy(nor, start, sizeof nor);
+    power_on();
+    sg_put();
+    bad = stage_open(OBJ_PROJ) != -2 || stage_put(APP_STORE_POOL_N, 0, start, 1) >= 0 || stage_put(sg_copy[0], 3840, start, 1) >= 0 ||
+          stage_put(sg_copy[0], 1, start, 3840) >= 0;
+    bad |= stage_commit(OBJ_KEYS, sg_copy, sg_len, 1) >= 0;   /* (not in the backup's list) */
+    snap(&now);
+    check("an object outside the pool or the backup, a place past a payload's end: refused", !bad && same(&now, &was));
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -585,7 +841,9 @@ int main(int argc, char **argv)
     fetch_left = -1;
     snap(&now);
 #if defined APP_STORE_POOL && defined BACKUP_TEST_NOROOM
-    check("pool without room to stage (rs_late): the host gone after SEL: RS_E_FETCH, then restoring again finishes it",
+    check("pool without room to stage (rs_late): the host gone after SEL: neither what was there nor the backup",
+          rc == RS_E_FETCH && !same(&now, &set_b) && !same(&now, &set_a));
+    check("... restoring again finishes it",
           rc == RS_E_FETCH && restore() == 0 && (snap(&now), same(&now, &set_a)));
 #else
     check("the host gone right after SEL: restored all the same, from the staged copies (nothing fetched after SEL)",
@@ -764,6 +1022,9 @@ int main(int argc, char **argv)
         snap(&now);
         check("more than the pool holds: RS_E_ROOM, never asked, nothing changed", rc == RS_E_ROOM && !asks && same(&now, &set_b));
     }
+#endif
+#ifdef BACKUP_TEST_STAGE
+    stage_tests();
 #endif
     printf("%s\n", fails ? "BACKUP TEST FAILED" : "backup test passed");
     return fails != 0;

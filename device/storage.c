@@ -26,6 +26,8 @@
  * until every one has moved a lookup scans them too (st_pool_scan: the pool's own sectors once they are gone). An
  * object whose current copy the app calls empty (APP_STORE_POOL_EMPTY(obj, payload, len), its option: a placeholder
  * the layout before needed and the pool does not) is dropped first instead, wherever its copies are.
+ *
+ * Several pooled objects replaced together, all or none (an app's APP_STORE_STAGE, app.h): stage.c, plat.h plat_stage_*.
  */
 #define ST_MAGIC 0x30583058u                   /* "X0X0": never mistaken for a Felucca object */
 #define ST_SECTOR 4096u
@@ -318,6 +320,17 @@ static void st_pool_read(void)
 /* the pooled objects saved since st_pool_room was last asked (a bit each, the first 32): the app asks before a save of
  * several objects, and until all are written the copies they replace are the ones it would fall back to */
 static uint32_t st_pool_saved;
+#ifdef APP_STORE_STAGE
+static uint32_t st_staged;                            /* the sectors being filled for a commit (stage.c), a bit each: no
+                                                       * header, so erased to everything else here */
+static uint8_t st_stuck;                              /* a commit begun and not finished (the flash refused a write): the
+                                                       * next start finishes it, and until then nothing pooled is written,
+                                                       * as it could take a sector the commit still needs */
+#define ST_RANK_SAVED 5u                              /* (4: a sector being filled: a save takes it before the copies it
+                                                       * would itself fall back to, after everything else) */
+#else
+#define ST_RANK_SAVED 4u
+#endif
 /* how good a sector is to write object obj's next copy into (st_pool_read first): 0 erased or broken, 1 an older
  * copy of obj's own, 2 another object's with two newer, 3 another's previous copy, 4 one replaced in this same save
  * (st_pool_saved); 0xFF none (a current copy, unread, or past the pool's end) */
@@ -327,6 +340,10 @@ static uint32_t st_pool_rank(uint32_t obj, uint32_t i)
     uint32_t newer = 0;
     if (i >= APP_STORE_POOL_N || t->st == ST_PS_UNREAD)
         return 0xFFu;
+#ifdef APP_STORE_STAGE
+    if (st_staged >> i & 1u)
+        return 4u;
+#endif
     if (t->st != ST_PS_COPY)
         return 0;
     for (uint32_t j = 0; j < st_pool_scan; j++)
@@ -338,7 +355,7 @@ static uint32_t st_pool_rank(uint32_t obj, uint32_t i)
     if (newer >= 2u)
         return 2u;
     newer = t->type - APP_STORE_POOL_OBJ0;
-    return newer < 32u && st_pool_saved >> newer & 1u ? 4u : 3u;
+    return newer < 32u && st_pool_saved >> newer & 1u ? ST_RANK_SAVED : 3u;
 }
 static int st_pool_pick(uint32_t obj)               /* the best sector for obj's next copy, -1 none */
 {
@@ -363,13 +380,21 @@ static int st_pool_room(void)
         n += st_pool_rank(0xFFFFu, i) != 0xFFu;
     return n;
 }
-/* an empty object: its copies erased (a restore's absent object; a power cut half way leaves some, which load) */
+/* an empty object: its copies erased, the oldest first (a power cut half way leaves the current one, not one from before
+ * it) */
 static int st_pool_drop(uint32_t obj)
 {
-    st_hdr_t h;
-    for (uint32_t i = 0; i < st_pool_scan; i++)
-        if (st_head(obj, i, &h) == 0 && st_erase(APP_STORE_POOL_BASE + i * ST_SECTOR))
+    for (uint32_t n = 0; n < st_pool_scan; n++) {
+        st_hdr_t h;
+        uint32_t at = 0, seq = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < st_pool_scan; i++)
+            if (st_head(obj, i, &h) == 0 && h.seq < seq)
+                at = i, seq = h.seq;
+        if (seq == 0xFFFFFFFFu)
+            break;                                    /* (none left) */
+        if (st_erase(APP_STORE_POOL_BASE + at * ST_SECTOR))
             return -3;
+    }
     return 0;
 }
 static uint32_t st_pool_maxseq(uint32_t obj)        /* the highest seq of any of obj's copies (a torn one too) */
@@ -392,12 +417,20 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
         return -1;
 #ifdef APP_STORE_POOL
     if (st_pooled(obj)) {
+#ifdef APP_STORE_STAGE
+        if (st_stuck)
+            return -7;
+#endif
         if (!len)
             return st_pool_drop(obj);
         seq = st_pool_maxseq(obj);
         cur = st_pool_pick(obj);
         if (cur < 0)
             return -8;                                /* the pool is full: nothing written */
+#ifdef APP_STORE_STAGE
+        if (st_staged >> cur & 1u)
+            st_staged = 0;                            /* (the save goes first: what was being filled is given up) */
+#endif
         cur = -(cur + 2);                             /* (sector k as -(k + 2): the write below takes it) */
     } else
 #endif
@@ -467,6 +500,10 @@ static int st_revert(uint32_t obj)
         return 0;
 #ifdef APP_STORE_POOL
     if (st_pooled(obj)) {
+#ifdef APP_STORE_STAGE
+        if (st_stuck)
+            return -7;
+#endif
         if (st_pool_find(obj, &h, h.seq) < 0)
             return 0;
     } else

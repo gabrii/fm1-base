@@ -80,6 +80,9 @@
  *                                store's objects from it (then "reboot": a power-on with it). FM1B_FLASH=FILE in the
  *                                environment: the simulator starts with that flash
  *   fbdump FILE                  the screen's pixels raw (240 x 240 RGB565, high byte first) into FILE
+ *   nor_cut N, sd_cut N, nor_fail N, sd_fail N   (FM1B_HOST_NOR: NAME_host_nor) a power cut at the flash's, or the
+ *                                card's, Nth write from now; every flash write failing from the Nth on; the card pulled
+ *                                out at its Nth (nor_store.c; FM1B_NOR: the flash's file)
  *   flash_fail 0|1               every store save fails (1) or works (0); expect store_tries counts the attempts
  *   clock N [MS]                 N MIDI clocks in (F8) over USB, MS apart (default 21: 119 bpm)
  *   usbdrive FILE | usbdrive out     (usb_drive) a USB drive's image on the port, or pulled out: found 150 ms after the
@@ -110,6 +113,9 @@
  *                                it: to the app (APP_SYSEX: app_sysex gets the bytes between F0 and F7), or dropped (no
  *                                app hook, the app's 0, a status byte inside, longer than the device's 640-byte buffer)
  *                                (8 KiB at most); with APP_SYSEX_BYTE each byte to app_sysex_byte first, any length
+ *   sysex_ble HEX..              a SysEx frame from the computer over its Bluetooth link (fm1.toml ble_sysex; "ble
+ *                                connect" first), as its packets: to the app (device/ble_sysex.h), the answer read from
+ *                                the app's buffer at the link's rate and kept with USB's once it is out
  *   sysex_out                    print the app's SysEx frames (plat_sysex_send) since the last "sysex_out" (and forget them)
  *   expect_sysex HEX..           check that this frame went out since the last "sysex_out" (F0 .. F7, hex)
  *   sysex_log FILE|off           every frame the app sends from now on, appended to FILE as it went out (raw)
@@ -1329,9 +1335,51 @@ static void hsx_ms(void)                        /* one millisecond of USB: the c
     if (!hsx_stalled)
         hsx_q -= hsx_q < HSX_READ ? hsx_q : HSX_READ;
 }
+#if FM1B_BLE_SYSEX
+/* the app's SysEx over Bluetooth: device/ble_sysex.h as the radio and the main loop use it, HBS_MS packets a millisecond
+ * (192 octets a connection event of 30 ms) */
+#include "ble_sysex.h"
+#define HBS_MS 2u
+static uint8_t hbs_f[0x10000];
+static uint32_t hbs_n;
+static uint32_t hbs_sent;                       /* answers out over the link (expect sysex_ble) */
+int plat_sysex_ble(void) { return bs.route; }
+void plat_sysex_to_ble(int on) { bs.route = on != 0; }
+static void hbs_ms(void)                        /* one millisecond: the link's packets out, then the main loop's look */
+{
+    static int was;
+    const uint8_t *p;
+    uint32_t n, pk;
+    if (was && !ble_conn)
+        bs_gone();
+    was = ble_conn;
+    for (uint32_t k = 0; k < HBS_MS && bs_peek(&pk); k++) {
+        const uint32_t cin = pk & 15u, m = cin == 4u ? 3u : cin - 4u;
+        if (!bs_mid())
+            hbs_n = 0;
+        for (uint32_t i = 0; i < m && hbs_n < sizeof hbs_f; i++)
+            hbs_f[hbs_n++] = (uint8_t)(pk >> (8u + 8u * i));
+        bs_pop();
+        if (!bs_mid()) {
+            hsx_keep(hbs_f, hbs_n);
+            hbs_sent++;
+        }
+    }
+    if (!bs_busy(now_ms) && bs_frame(&p, &n)) {
+        bs.route = 1;
+        (void)app_sysex(p, n);
+        bs.route = 0;
+        bs_done();
+    }
+}
+#endif
 int plat_sysex_send(const uint8_t *frame, uint32_t n)
 {
     uint32_t pk = (n + 2u) / 3u;
+#if FM1B_BLE_SYSEX
+    if (bs.route)
+        return ble_conn ? bs_out(frame, n, now_ms) : -1;
+#endif
     if (!hsx_session || (hsx_stalled && pk > HSX_RING - hsx_q))
         return -1;                              /* (no computer; or the ring full and nobody reading) */
     if (hsx_streaming)
@@ -1695,6 +1743,12 @@ static void usb_ch_master(const int32_t *blk)       /* the master into 1 and 2, 
 int16_t *plat_usb_ch(uint32_t off, uint32_t *run) { (void)off; *run = 0; return 0; }
 #endif
 
+#ifndef FM1B_HOST_NOR
+#define FM1B_HOST_NOR 0
+#endif
+#if FM1B_HOST_NOR                         /* the FM-1's own store on a simulated NOR flash (nor_store.c) */
+#include "nor_store.c"
+#else
 /* flash: one buffer per object, kept across a simulated reboot */
 static uint8_t store[OBJ_NOBJ][PLAT_STORE_MAX];
 static int store_len[OBJ_NOBJ];           /* -1 = nothing saved (store_ready) */
@@ -1710,12 +1764,14 @@ static void store_ready(void)             /* the flash starts empty: once, on fi
     for (i = 0; i < OBJ_NOBJ; i++)
         store_len[i] = -1;
 }
+#endif
 const uint8_t *plat_chip_uid(void)
 {
     static const uint8_t U[16] = {0x46, 0x4D, 0x31, 0x2D, 0x68, 0x6F, 0x73, 0x74};   /* "FM1-host" */
     return U;
 }
 int plat_dev_id(void) { return plat_uid_hash16(plat_chip_uid()); }
+#if !FM1B_HOST_NOR
 int plat_store_load(uint32_t obj, void *dst, uint32_t max)
 {
     int n;
@@ -1752,6 +1808,50 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
     store_writes++;
     return 0;
 }
+#ifdef APP_STORE_STAGE
+/* objects replaced together (plat.h plat_stage_*; the FM-1's own, and the power cut in it: nor_store.c) */
+static uint8_t stage_buf[APP_STORE_POOL_N][PLAT_STORE_MAX];
+static uint32_t stage_on;
+int plat_stage_open(uint32_t obj)
+{
+    if (obj - APP_STORE_POOL_OBJ0 >= APP_STORE_POOL_OBJN || store_fail)
+        return -2;
+    for (uint32_t i = 0; i < APP_STORE_POOL_N; i++)
+        if (!(stage_on >> i & 1u)) {
+            stage_on |= 1u << i;
+            memset(stage_buf[i], 0xFF, PLAT_STORE_MAX);
+            return (int)i;
+        }
+    return -8;
+}
+int plat_stage_put(uint32_t copy, uint32_t off, const void *src, uint32_t n)
+{
+    if (copy >= APP_STORE_POOL_N || !(stage_on >> copy & 1u) || off > PLAT_STORE_MAX || n > PLAT_STORE_MAX - off || store_fail)
+        return -1;
+    for (uint32_t i = 0; i < n; i++)
+        stage_buf[copy][off + i] &= ((const uint8_t *)src)[i];
+    return memcmp(stage_buf[copy] + off, src, n) ? -2 : 0;
+}
+void plat_stage_drop(int copy) { stage_on &= copy < 0 ? 0u : ~(1u << copy); }
+int plat_stage_commit(uint32_t obj0, const uint8_t *copy, const uint16_t *len, uint32_t n)
+{
+    store_ready();
+    for (uint32_t k = 0; k < n; k++)
+        if (obj0 + k >= OBJ_NOBJ || (len[k] && (copy[k] >= APP_STORE_POOL_N || !(stage_on >> copy[k] & 1u))))
+            return -1;
+    if (store_fail)
+        return -2;
+    for (uint32_t k = 0; k < n; k++) {
+        if (len[k])
+            memcpy(store[obj0 + k], stage_buf[copy[k]], len[k]);
+        store_len[obj0 + k] = len[k] ? (int)len[k] : -1;
+    }
+    store_writes++;
+    stage_on = 0;
+    return 0;
+}
+#endif
+#endif
 
 #ifndef PLAT_WEB
 /* the whole flash as a file (flash_dump / flash_load, FM1B_FLASH): a 1 MiB image at the FM-1's offsets, a reference
@@ -1801,6 +1901,9 @@ static int himg_dump(const char *path)
     size_t n = 0;
     data_init();
     store_ready();
+#if FM1B_HOST_NOR
+    store_sync();
+#endif
     memset(himg, 0xFF, sizeof himg);
     for (off = 0; off < HIMG_SIZE; off += 0x1000u)
         if (PLAT_DATA_OK(off, 0x1000u))
@@ -2018,6 +2121,25 @@ static int host_sd_io(uint32_t lba, void *buf, uint32_t n, int write)
     return 0;
 #endif
     fseek(host_sd, (long)lba * 512, SEEK_SET);
+#if FM1B_HOST_NOR
+    if (write && host_sd_cut >= 0) {
+        if ((uint32_t)host_sd_cut < n) {
+            fwrite(buf, 512, (size_t)host_sd_cut, host_sd);
+            host_power_cut("the card's block", lba + (uint32_t)host_sd_cut);
+        }
+        host_sd_cut -= (int)n;
+    }
+    if (write && host_sd_fail >= 0) {
+        if ((uint32_t)host_sd_fail < n) {
+            fwrite(buf, 512, (size_t)host_sd_fail, host_sd);
+            fflush(host_sd);
+            host_sd_fail = -1;
+            host_sd_out = 1;
+            return SD_E_TIMEOUT;
+        }
+        host_sd_fail -= (int)n;
+    }
+#endif
     *(write ? &host_sd_writes : &host_sd_reads) += n;
     if (write) {
         if (fwrite(buf, 512, n, host_sd) != n || fflush(host_sd))
@@ -2497,6 +2619,9 @@ static int cp_held(void) { return 0; }
 static int cp_obj_read(uint32_t obj, uint32_t off, uint8_t *dst, uint32_t n)
 {
     store_ready();
+#if FM1B_HOST_NOR
+    store_sync();
+#endif
     if (obj >= OBJ_NOBJ || store_len[obj] < 0 || off > (uint32_t)store_len[obj] || n > (uint32_t)store_len[obj] - off)
         return -1;
     memcpy(dst, store[obj] + off, n);
@@ -2598,6 +2723,9 @@ static size_t sim_backup_image(void)              /* the image into sim_img: its
     int playing = app_backup_playing() != 0;
     if (!playing)
         app_backup_flush();
+#if FM1B_HOST_NOR
+    store_sync();
+#endif
     sim_wr32(sim_img, APP_BACKUP_MAGIC);
     sim_img[4] = (uint8_t)APP_BACKUP_VERSION, sim_img[5] = (uint8_t)(APP_BACKUP_VERSION >> 8);
     sim_img[6] = (uint8_t)SIM_NOBJ, sim_img[7] = 0;
@@ -2649,6 +2777,10 @@ static int sim_restore_image(size_t n)            /* sim_img's n bytes: 0, or ba
     size_t pos = 16;
     const uint32_t ver = (uint32_t)(sim_img[4] | sim_img[5] << 8);
     const int nf = n >= 16u ? sim_img[6] | sim_img[7] << 8 : 0;   /* (an older version's: the list's first nf; backup.c) */
+#if FM1B_HOST_NOR
+    nor_img = sim_img, nor_img_n = (uint32_t)n;  /* (backup.c itself) */
+    return restore_rx((uint32_t)n, sim_crc32(0, sim_img, n), 0);
+#endif
 #ifndef APP_BACKUP_VERSION_MIN
 #define APP_BACKUP_VERSION_MIN APP_BACKUP_VERSION
 #endif
@@ -3263,6 +3395,9 @@ static void run_ms(uint32_t ms)
         }
 #endif
         sim_ms_begin(now_ms + 1u);
+#if FM1B_BLE_SYSEX
+        hbs_ms();
+#endif
         while (audio_due_ms <= (double)now_ms) {      /* APP_BLOCK-frame blocks, as the device renders them */
             sim_render(blk);
 #ifdef PLAT_WEB
@@ -3379,6 +3514,14 @@ static int expect(const char *what, const char *val)
         got = (int)sim_loop_gap;
     else if (!strcmp(what, "store_writes"))
         got = (int)store_writes;
+#if FM1B_BLE_SYSEX
+    else if (!strcmp(what, "sysex_ble"))           /* answers sent whole over the computer's Bluetooth link */
+        got = (int)hbs_sent;
+#endif
+#if FM1B_HOST_NOR
+    else if (!strcmp(what, "nor_ops"))
+        got = (int)nor_ops;
+#endif
     else if (!strcmp(what, "restarts"))            /* plat_restart's since the start */
         got = (int)restarts;
     else if (!strcmp(what, "store_tries"))
@@ -3740,6 +3883,10 @@ static int hsx_in(const char *hex)
         ok &= raw[i] < 0x80u;
     if (!hsx_session)
         return 0;                                 /* (no computer: nothing comes in) */
+#if FM1B_BLE_SYSEX
+    while (bs_busy(now_ms))                       /* (waits in USB's queue until an answer over Bluetooth is out) */
+        run_ms(1);
+#endif
 #ifdef APP_SYSEX_BYTE
     hsx_taken = 0;
     for (i = 0; i < n && (i == 0 || i + 1u == n || raw[i] < 0x80u); i++)
@@ -3760,6 +3907,35 @@ static int hsx_in(const char *hex)
 #endif
     return 0;
 }
+#if FM1B_BLE_SYSEX
+static int hbs_in(const char *hex)                /* "sysex_ble": the packets the radio's interrupt hands over */
+{
+    static uint8_t raw[8192];
+    uint32_t n = hsx_hex(hex, raw, sizeof raw), i, k;
+    if (!n) {
+        printf("FAIL sysex_ble: no bytes (hex)\n");
+        return 1;
+    }
+    if (!ble_conn) {
+        printf("  sysex_ble: no computer on the Bluetooth link: dropped\n");
+        return 0;
+    }
+    for (i = 0; i < n; i += k) {                  /* (a frame's packets; F7 ends one) */
+        uint32_t pk = 0;
+        for (k = 0; k < 3u && i + k < n;) {
+            pk |= (uint32_t)raw[i + k] << (8u + 8u * k);
+            if (raw[i + k++] == 0xF7u)
+                break;
+        }
+        pk |= raw[i + k - 1u] == 0xF7u ? 4u + k : 4u;
+        if (!bs_pkt(pk)) {                        /* (left to the MIDI input: app.h APP_BLE_SYSEX_LEFT) */
+            min_q[mi_w % MQ] = pk;
+            min_port[mi_w++ % MQ] = PORT_BLE;
+        }
+    }
+    return 0;
+}
+#endif
 static int hsx_frame_at(uint32_t at)              /* the length of the frame sent at hsx_out[at] (to its F7; one cut
                                                    * short, to the next F0) */
 {
@@ -3809,6 +3985,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s SCRIPT [OUTDIR]%s\n", argv[0], FM1B_MIRROR || FM1B_COMPANION || FM1B_CARD_FILES ? " | --serve [OUTDIR]" : "");
         return 2;
     }
+#if FM1B_HOST_NOR
+    store_ready();                              /* (the boot's: a commit cut short finished, FM1B_NOR) */
+    if (getenv("FM1B_SD_CUT"))
+        host_sd_cut = atoi(getenv("FM1B_SD_CUT"));
+#endif
     if (getenv("FM1B_FLASH") && getenv("FM1B_FLASH")[0]) {   /* a power-on with that flash (a 1 MiB image) */
         uint32_t k;
         if (himg_load(getenv("FM1B_FLASH"), &k)) {
@@ -4206,6 +4387,16 @@ int main(int argc, char **argv)
             fclose(f);
         } else if (!strcmp(cmd, "flash_fail")) {
             store_fail = atoi(a);
+#if FM1B_HOST_NOR
+        } else if (!strcmp(cmd, "nor_cut")) {
+            nor_cut = atoi(a);
+        } else if (!strcmp(cmd, "nor_fail")) {
+            nor_fail = atoi(a);
+        } else if (!strcmp(cmd, "sd_cut")) {
+            host_sd_cut = atoi(a);
+        } else if (!strcmp(cmd, "sd_fail")) {
+            host_sd_fail = atoi(a);
+#endif
         } else if (!strcmp(cmd, "clock")) {           /* clock N [MS]: N MIDI clocks in (F8), MS apart (default 21) */
             int n = atoi(a), gap = b[0] ? atoi(b) : 21;
             for (; n > 0; n--) {
@@ -4316,6 +4507,10 @@ int main(int argc, char **argv)
             else
                 fails += hsx_in(strstr(line, "sysex") + 5);
             run_ms(1);
+#if FM1B_BLE_SYSEX
+        } else if (!strcmp(cmd, "sysex_ble")) {
+            fails += hbs_in(strstr(line, "sysex_ble") + 9);
+#endif
         } else if (!strcmp(cmd, "sysex_out"))
             hsx_print();
         else if (!strcmp(cmd, "expect_sysex"))

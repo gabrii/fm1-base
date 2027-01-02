@@ -242,11 +242,22 @@ static volatile uint8_t in_tick;
 #else
 #define NX_ON() 0
 #endif
+#if FM1B_BLE_SYSEX                               /* an answer over Bluetooth (ble_sysex.h); not inlined: an app may have
+                                                  * plat_sysex_send in the RAM (LOOM-8) */
+static __attribute__((noinline)) int bs_answer(const uint8_t *frame, uint32_t n)
+{
+    return ble_midi_connected(0) ? bs_out(frame, n, fm1_ms) : -1;
+}
+#endif
 int plat_sysex_send(const uint8_t *frame, uint32_t n)
 {
 #if FM1B_BLE_REMOTE
     if (br_to_link())
         return br_hook(frame, n);               /* (an answer to the remote over Bluetooth: ble_remote.h) */
+#endif
+#if FM1B_BLE_SYSEX
+    if (bs.route)
+        return bs_answer(frame, n);
 #endif
 #if FM1B_WIFI_REMOTE
     if (NX_ON())
@@ -254,8 +265,20 @@ int plat_sysex_send(const uint8_t *frame, uint32_t n)
 #endif
     return usb.config ? ota_wire_send(frame, n) : -1;
 }
+/* whose frame app_sysex has, and a later answer's way (plat.h) */
+#if FM1B_BLE_SYSEX
+int plat_sysex_ble(void) { return bs.route; }
+void plat_sysex_to_ble(int on) { bs.route = on != 0; }
+#elif FM1B_BLE_REMOTE
+int plat_sysex_ble(void) { return br.route; }
+void plat_sysex_to_ble(int on) { br.route = on != 0; }
+#endif
 uint32_t plat_sysex_room(void)
 {
+#if FM1B_BLE_SYSEX
+    if (bs.route)
+        return bs.tn ? 0u : 0xFFFFu;            /* (one frame at a time, of any length: no ring) */
+#endif
     if (NX_ON())
         return 600u;                            /* (the peer's datagrams: no ring to wait for) */
     return !usb.config || usb.suspended || sx_busy ? 0u : (SXQ - (so_w - so_r)) * 3u;   /* (3 bytes a USB-MIDI packet) */

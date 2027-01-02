@@ -1395,9 +1395,10 @@ int cse_preparing(int j)
 }
 /* (main loop, every pass) the slots' slice starts kept as the slice tracks want them: looked at every 250 ms; a change
  * written once it has stood for a second and no card sample sounds (a flash write holds the pump up, as autosave's) */
-static uint32_t csc_tried[CS_NSLOT - CS_NLEAN];   /* the free sectors (+1) when slot j's starts were last written
+static uint8_t csc_tried[CS_NSLOT - CS_NLEAN];    /* the free sectors (+1) when slot j's starts were last written
                                                    * or found no room to grow: not tried again until that changes (a
                                                    * lean number has none) */
+typedef char csc_tried_ok[CSE_MAXSEC < 255 ? 1 : -1];
 static int16_t cse_which = -1;                  /* (cse_tick's: kept for cse_jobs) */
 static uint8_t csc_due;                         /* (a slot's slice starts none yet, not the ones wanted or being made longer) */
 int cse_slices_due(void) { return csc_due; }
