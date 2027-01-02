@@ -438,19 +438,14 @@ int main(void)
                 memcpy(want[ob], a, len);
                 want_len[ob] = (int)len;
                 saves++;
-            } else if (rc != -8) {                     /* cut: as it was or as saved (an empty one: maybe part
-                                                        * erased, then some older copy loads; that is the restore's
-                                                        * case, which erases first anyway) */
+            } else if (rc != -8) {                     /* cut: as it was or as saved (an empty one: never a copy
+                                                        * from before the current) */
                 if (loads_as(ob, a, (int)len)) {
                     memcpy(want[ob], a, len);
                     want_len[ob] = (int)len;
                 } else if (!loads_as(ob, want[ob], want_len[ob])) {
-                    if (len == 0) {
-                        want_len[ob] = st_load(ob, want[ob], ST_PAYLOAD_MAX);
-                    } else {
-                        printf("  object %u lost at step %d\n", ob, it);
-                        ok = 0;
-                    }
+                    printf("  object %u lost at step %d\n", ob, it);
+                    ok = 0;
                 }
             }
             if (it % 50 == 0) {                        /* a reboot now and then: the same as before */
