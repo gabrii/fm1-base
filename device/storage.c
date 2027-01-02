@@ -363,13 +363,21 @@ static int st_pool_room(void)
         n += st_pool_rank(0xFFFFu, i) != 0xFFu;
     return n;
 }
-/* an empty object: its copies erased (a restore's absent object; a power cut half way leaves some, which load) */
+/* an empty object: its copies erased, the oldest first (a power cut half way leaves the current one, not one from before
+ * it) */
 static int st_pool_drop(uint32_t obj)
 {
-    st_hdr_t h;
-    for (uint32_t i = 0; i < st_pool_scan; i++)
-        if (st_head(obj, i, &h) == 0 && st_erase(APP_STORE_POOL_BASE + i * ST_SECTOR))
+    for (uint32_t n = 0; n < st_pool_scan; n++) {
+        st_hdr_t h;
+        uint32_t at = 0, seq = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < st_pool_scan; i++)
+            if (st_head(obj, i, &h) == 0 && h.seq < seq)
+                at = i, seq = h.seq;
+        if (seq == 0xFFFFFFFFu)
+            break;                                    /* (none left) */
+        if (st_erase(APP_STORE_POOL_BASE + at * ST_SECTOR))
             return -3;
+    }
     return 0;
 }
 static uint32_t st_pool_maxseq(uint32_t obj)        /* the highest seq of any of obj's copies (a torn one too) */
