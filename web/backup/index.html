@@ -443,12 +443,16 @@ const PB = (() => {
     parse(image);                                                  // (the page checked it already: never send a bad one)
     link.drain();
     link.send(frame(RS_REQ, [...le32(image.length), ...le32(crc32(image))]));
-    let last = Date.now(), idle = DELAY.first, asked = 0;
+    let last = Date.now(), idle = DELAY.first, asked = 0, sel = false, again = false;
+    // (asked for the file again after SEL: no room to keep it first, so what was there is erased already: backup.c rs_late)
+    const partly = (code, what) => fail(code, `${what} ${NAME} has only a part of the backup now. Restore it again to finish it.`);
     for (;;) {
       const pkt = await link.read(DELAY.poll);
       if (!pkt) {
+        if (link.lost && again) throw partly("lost", "The FM-1 was disconnected.");
         if (link.lost) throw fail("lost", `The FM-1 was disconnected. Nothing changed, unless ${NAME} said RESTORED.`);
         if (Date.now() - last > idle) {
+          if (again) throw partly("stopped", `${NAME} stopped asking for the file.`);
           throw fail("stopped", asked ? `${NAME} stopped asking for the file. Nothing changed.`
                                       : `${NAME} didn't answer. If it's an older ${NAME} without restore, update it on the Install page.`);
         }
@@ -460,13 +464,15 @@ const PB = (() => {
       const top = (r.addr & 0xFF000000) >>> 0;
       if (top === OK_ADDR || top === FAIL_ADDR || top === ASK_ADDR) {
         link.send(response(r.addr, [0x73, 0x75, 0x63, 0x63, 0x65, 0x73, 0x73, 0], r.fl));   // "success\0"
-        if (r.addr === ASK_ADDR) { idle = DELAY.ask; onEvent("ask"); continue; }
+        if (r.addr === ASK_ADDR) { sel = true; idle = DELAY.ask; onEvent("ask"); continue; }
+        if (again && top === FAIL_ADDR) throw partly("partly", `There was a problem with ${ERRORS[r.addr & 0xFFFF] || "code " + (r.addr & 0xFFFF)}.`);
         return r.addr === OK_ADDR ? 0 : (r.addr & 0xFFFF) || 99;
       }
+      again = sel;
       if (r.len > MAXDATA || r.addr >= image.length) throw fail("badreq", `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}). Nothing changed.`);
       const data = Array.from(image.subarray(r.addr, r.addr + r.len));
       while (data.length < r.len) data.push(0);
-      if (!link.send(response(r.addr, data, r.fl))) throw fail("lost", "The FM-1 was disconnected. Nothing changed.");
+      if (!link.send(response(r.addr, data, r.fl))) throw again ? partly("lost", "The FM-1 was disconnected.") : fail("lost", "The FM-1 was disconnected. Nothing changed.");
       onEvent("progress", Math.min(r.addr + r.len, image.length) * 100 / image.length);
     }
   }

@@ -90,7 +90,7 @@ function devFrame(cmd, body) {                                  // backup.c's bu
 }
 class FakeFM1 {                                                // its app's magic, version, count: its image's
   constructor(image, o = {}) {
-    Object.assign(this, { image, identity: "FM-1_1100", playing: false, answer: true, stallAfter: null, dropFrame: null }, o);
+    Object.assign(this, { image, identity: "FM-1_1100", playing: false, answer: true, late: false, stallAfter: null, unplug: false, failAfter: 0, dropFrame: null }, o);
     this.magic = Buffer.from(image.subarray(0, 4)).toString("latin1"); this.version = image[4] | image[5] << 8; this.nobj = image[6] | image[7] << 8;
     this.req = null; this.asked = 0; this.reads = 0; this.q = []; this.lost = false;
   }
@@ -129,6 +129,16 @@ class FakeFM1 {                                                // its app's magi
     yield [PB.ASK_ADDR, 8];
     this.asked++;
     if (this.answer !== true) { yield [(PB.FAIL_ADDR | (this.answer || PB.DECLINED)) >>> 0, 8]; return; }   // false: HOME; else the FM-1's code
+    if (this.late) {                                           // rs_rewrite: no room to stage, so erased, then fetched again
+      this.image = null;
+      for (let i = 0, at = 16; i < this.nobj; i++) {
+        const r = yield [at, 8], ln = r[2] | r[3] << 8;
+        at += 8;
+        for (let k = 0; k < ln; k += 512) yield [at + k, Math.min(512, ln - k)];
+        at += ln;
+        if (this.failAfter) { yield [(PB.FAIL_ADDR | this.failAfter) >>> 0, 8]; return; }
+      }
+    }
     this.image = g;
     yield [PB.OK_ADDR, 8];
   }
@@ -170,7 +180,7 @@ class FakeFM1 {                                                // its app's magi
     if (this.pull && this.wanted && u.length >= 15 && u[2] === 0x30) {
       const [addr, n] = this.wanted;
       if (u32(u, 7) !== addr || (u[11] | u[12] << 8) !== n) return;
-      if (this.stallAfter !== null && ++this.reads > this.stallAfter) return;
+      if (this.stallAfter !== null && ++this.reads > this.stallAfter) { this.lost = this.unplug; return; }
       this.next(Uint8Array.from(u.slice(14, 14 + n)));
     }
   }
@@ -270,6 +280,21 @@ const resealed = (b) => {                                      // its CRCs right
   const dev = new FakeFM1(other, { stallAfter: 5 });
   const e = await err(PB.restore((await connect(dev)).link, img));
   check(e && e.code === "stopped" && same(dev.image, other), "the FM-1 stops asking: stopped, nothing changed");
+}
+{
+  // no room to stage (backup.c rs_late): after SEL what was there is erased and the file is asked for again
+  const back = new FakeFM1(other, { late: true });
+  let asked = 0;
+  const code = await PB.restore((await connect(back)).link, img, (w) => { if (w === "ask") asked++; });
+  check(code === 0 && same(back.image, img) && asked === 1, "no room to stage: restored, asked once");
+  const count = (await (async () => { const d = new FakeFM1(other, { late: true, answer: false, stallAfter: 1e9 }); await PB.restore((await connect(d)).link, img); return d.reads; })());
+  for (const [what, o, code2] of [["the cable out", { unplug: true, stallAfter: count }, "lost"], ["it stops asking", { stallAfter: count }, "stopped"],
+                                  ["its flash fails", { failAfter: 8 }, "partly"]]) {
+    const dev = new FakeFM1(other, { late: true, ...o });
+    const e = await err(PB.restore((await connect(dev)).link, img));
+    check(e && e.code === code2 && dev.image === null && /only a part/.test(e.message) && !/Nothing changed/.test(e.message),
+          `... ${what} after SEL: a part of it is there, said so (${e && e.message})`);
+  }
 }
 {
   const dev = new FakeFM1(img, { dropFrame: 3 });
