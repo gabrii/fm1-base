@@ -514,7 +514,7 @@ struct plat_wifi_tune {
     uint8_t on;                        /* the switches on (PLAT_WIFI_TUNE_*) */
     uint8_t cal;                       /* (a) the VM: 0 not read yet (CAL never on with the radio up), 1 a valid 187, 2 none */
     uint8_t cal_in;                    /* .. its fields are in the PHY now */
-    uint8_t filt_sta;                  /* (b) the station filter (0x17F97) is in now */
+    uint8_t filt_sta;                  /* (b) the filter in now: 1 the station's (0x17F97), 2 and no other network's frames */
     uint8_t agc_gain;                  /* (c) the AGC's highest gain now (66: the start's) */
     uint8_t rate_slow;                 /* (f) fallen back: everything at 1 Mb/s for now */
     uint16_t tx_kbps;                  /* unicast data's rate now */
@@ -553,7 +553,7 @@ int plat_wifi_ap_channel_auto(void);   /* 1: CHANNEL is AUTO */
 int plat_wifi_ap_name(char *name);     /* the network's name (33 bytes, may be 0): its length */
 int plat_wifi_set_jank(int on);          /* JANK's switch alone (WI-FI's stays; both may be ON, beside each other on the router's channel): 0, or -1 refused (WI-FI is the own network, or no JANK in this build) */
 int plat_wifi_jank_on(void);            /* JANK's switch */
-int plat_wifi_jank_why(void);           /* JANK's reason: 0 on the air or OFF, 1 waits (WI-FI is ON and not joined), 2 not allowed (WI-FI is the own network) */
+int plat_wifi_jank_why(void);           /* JANK's reason: 0 on the air or OFF, 1 waits (WI-FI is ON and joining; with no router the group is on its own channel), 2 not allowed (WI-FI is the own network) */
 int plat_wifi_jank_ch(void);            /* the channel the group is on (0: not up); beside the router: the router's */
 int plat_wifi_jank_locked(void);        /* 0 alone, 1 beside the router (this unit sends the LOCK frame), 2 and another unit's LOCK of the group was heard on this channel lately */
 int plat_wifi_jank(void);               /* MODE JANK: the FM-1s heard lately (0: none yet), -1 not running (starting, another mode), -2 the radio cannot start */
