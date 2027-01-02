@@ -549,6 +549,15 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
 #if FM1B_BOOT_UPKR && (FM1B_BLE || FM1B_WIFI)
 #include "boot_upkr.h"            /* shared UPKR decoder (also unpacks ble_rf_prog once at radio start) */
 #endif
+#if FM1B_BLE_SYSEX
+#if !FM1B_BLE_OWN || !defined APP_SYSEX
+#error "FM1B_BLE_SYSEX (fm1.toml ble_sysex) needs the own Bluetooth stack (ble_stack = \"own\") and app.h's APP_SYSEX"
+#endif
+#include "ble_sysex.h"                /* the app's SysEx over the computer's Bluetooth link */
+#define BS_BUSY() bs_busy(fm1_ms)
+#else
+#define BS_BUSY() 0
+#endif
 #if FM1B_BLE || FM1B_WIFI
 #include "radio.c"                /* the shim's platform, a radio's start; Bluetooth MIDI (FM1B_BLE, ble/: the shim, the
                                    * MIDI service) */

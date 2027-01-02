@@ -1,0 +1,12 @@
+# The SysEx test app over Bluetooth (tests/sysex_app's, with ble_sysex): its build settings (tools/build.py), for
+# tests/run_tests.sh in the host simulator (tests/blesx_app/tests/blesx.txt)
+name = "BSTEST"
+id_prefix = "FM-1_14"          # package identity: dev FM-1_1400
+usb_manufacturer = "fm1-base"
+usb_product = "BSTEST FM-1"
+o2 = []
+ble = true
+ble_stack = "own"
+ble_sysex = true
+words = "words.tsv"
+licence = "MPL-2.0"

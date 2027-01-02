@@ -110,6 +110,9 @@
  *                                it: to the app (APP_SYSEX: app_sysex gets the bytes between F0 and F7), or dropped (no
  *                                app hook, the app's 0, a status byte inside, longer than the device's 640-byte buffer)
  *                                (8 KiB at most); with APP_SYSEX_BYTE each byte to app_sysex_byte first, any length
+ *   sysex_ble HEX..              a SysEx frame from the computer over its Bluetooth link (fm1.toml ble_sysex; "ble
+ *                                connect" first), as its packets: to the app (device/ble_sysex.h), the answer read from
+ *                                the app's buffer at the link's rate and kept with USB's once it is out
  *   sysex_out                    print the app's SysEx frames (plat_sysex_send) since the last "sysex_out" (and forget them)
  *   expect_sysex HEX..           check that this frame went out since the last "sysex_out" (F0 .. F7, hex)
  *   sysex_log FILE|off           every frame the app sends from now on, appended to FILE as it went out (raw)
@@ -1329,9 +1332,51 @@ static void hsx_ms(void)                        /* one millisecond of USB: the c
     if (!hsx_stalled)
         hsx_q -= hsx_q < HSX_READ ? hsx_q : HSX_READ;
 }
+#if FM1B_BLE_SYSEX
+/* the app's SysEx over Bluetooth: device/ble_sysex.h as the radio and the main loop use it, HBS_MS packets a millisecond
+ * (192 octets a connection event of 30 ms) */
+#include "ble_sysex.h"
+#define HBS_MS 2u
+static uint8_t hbs_f[0x10000];
+static uint32_t hbs_n;
+static uint32_t hbs_sent;                       /* answers out over the link (expect sysex_ble) */
+int plat_sysex_ble(void) { return bs.route; }
+void plat_sysex_to_ble(int on) { bs.route = on != 0; }
+static void hbs_ms(void)                        /* one millisecond: the link's packets out, then the main loop's look */
+{
+    static int was;
+    const uint8_t *p;
+    uint32_t n, pk;
+    if (was && !ble_conn)
+        bs_gone();
+    was = ble_conn;
+    for (uint32_t k = 0; k < HBS_MS && bs_peek(&pk); k++) {
+        const uint32_t cin = pk & 15u, m = cin == 4u ? 3u : cin - 4u;
+        if (!bs_mid())
+            hbs_n = 0;
+        for (uint32_t i = 0; i < m && hbs_n < sizeof hbs_f; i++)
+            hbs_f[hbs_n++] = (uint8_t)(pk >> (8u + 8u * i));
+        bs_pop();
+        if (!bs_mid()) {
+            hsx_keep(hbs_f, hbs_n);
+            hbs_sent++;
+        }
+    }
+    if (!bs_busy(now_ms) && bs_frame(&p, &n)) {
+        bs.route = 1;
+        (void)app_sysex(p, n);
+        bs.route = 0;
+        bs_done();
+    }
+}
+#endif
 int plat_sysex_send(const uint8_t *frame, uint32_t n)
 {
     uint32_t pk = (n + 2u) / 3u;
+#if FM1B_BLE_SYSEX
+    if (bs.route)
+        return ble_conn ? bs_out(frame, n, now_ms) : -1;
+#endif
     if (!hsx_session || (hsx_stalled && pk > HSX_RING - hsx_q))
         return -1;                              /* (no computer; or the ring full and nobody reading) */
     if (hsx_streaming)
@@ -3261,6 +3306,9 @@ static void run_ms(uint32_t ms)
         }
 #endif
         sim_ms_begin(now_ms + 1u);
+#if FM1B_BLE_SYSEX
+        hbs_ms();
+#endif
         while (audio_due_ms <= (double)now_ms) {      /* APP_BLOCK-frame blocks, as the device renders them */
             sim_render(blk);
 #ifdef PLAT_WEB
@@ -3377,6 +3425,10 @@ static int expect(const char *what, const char *val)
         got = (int)sim_loop_gap;
     else if (!strcmp(what, "store_writes"))
         got = (int)store_writes;
+#if FM1B_BLE_SYSEX
+    else if (!strcmp(what, "sysex_ble"))           /* answers sent whole over the computer's Bluetooth link */
+        got = (int)hbs_sent;
+#endif
     else if (!strcmp(what, "restarts"))            /* plat_restart's since the start */
         got = (int)restarts;
     else if (!strcmp(what, "store_tries"))
@@ -3738,6 +3790,10 @@ static int hsx_in(const char *hex)
         ok &= raw[i] < 0x80u;
     if (!hsx_session)
         return 0;                                 /* (no computer: nothing comes in) */
+#if FM1B_BLE_SYSEX
+    while (bs_busy(now_ms))                       /* (waits in USB's queue until an answer over Bluetooth is out) */
+        run_ms(1);
+#endif
 #ifdef APP_SYSEX_BYTE
     hsx_taken = 0;
     for (i = 0; i < n && (i == 0 || i + 1u == n || raw[i] < 0x80u); i++)
@@ -3758,6 +3814,31 @@ static int hsx_in(const char *hex)
 #endif
     return 0;
 }
+#if FM1B_BLE_SYSEX
+static int hbs_in(const char *hex)                /* "sysex_ble": the packets the radio's interrupt hands over */
+{
+    static uint8_t raw[8192];
+    uint32_t n = hsx_hex(hex, raw, sizeof raw), i, k;
+    if (!n) {
+        printf("FAIL sysex_ble: no bytes (hex)\n");
+        return 1;
+    }
+    if (!ble_conn) {
+        printf("  sysex_ble: no computer on the Bluetooth link: dropped\n");
+        return 0;
+    }
+    for (i = 0; i < n; i += k) {                  /* (a frame's packets; F7 ends one) */
+        uint32_t pk = 0;
+        for (k = 0; k < 3u && i + k < n;) {
+            pk |= (uint32_t)raw[i + k] << (8u + 8u * k);
+            if (raw[i + k++] == 0xF7u)
+                break;
+        }
+        bs_pkt(pk | (raw[i + k - 1u] == 0xF7u ? 4u + k : 4u));
+    }
+    return 0;
+}
+#endif
 static int hsx_frame_at(uint32_t at)              /* the length of the frame sent at hsx_out[at] (to its F7; one cut
                                                    * short, to the next F0) */
 {
@@ -4314,6 +4395,10 @@ int main(int argc, char **argv)
             else
                 fails += hsx_in(strstr(line, "sysex") + 5);
             run_ms(1);
+#if FM1B_BLE_SYSEX
+        } else if (!strcmp(cmd, "sysex_ble")) {
+            fails += hbs_in(strstr(line, "sysex_ble") + 9);
+#endif
         } else if (!strcmp(cmd, "sysex_out"))
             hsx_print();
         else if (!strcmp(cmd, "expect_sysex"))

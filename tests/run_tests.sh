@@ -177,6 +177,8 @@ run card-files sh -c "FM1B_CARD_FILES=1 $PY tools/build.py examples/sd --host >/
 run drive-files node tests/drive_files_web_test.mjs
 # the remote over Bluetooth (device/ble_remote.h): SysEx packets from the link into a frame, answers into packets
 run ble-remote sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/ble_remote_test tests/ble_remote_test.c && $OUT/ble_remote_test"
+# the app's SysEx over Bluetooth (device/ble_sysex.h): the link's packets into a frame, the answer out of its buffer
+run ble-sysex sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/ble_sysex_test tests/ble_sysex_test.c && $OUT/ble_sysex_test"
 # whose the app's SysEx answers are, a Wi-Fi peer's or USB's (device/net_sysex.c)
 run net-sysex sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/net_sysex_test tests/net_sysex_test.c && $OUT/net_sysex_test"
 # the Wi-Fi remote (device/wifi_remote.c): pairing by the code on the screen, then MIDI, the mirror's and the app's frames
@@ -413,6 +415,9 @@ run core-app sh -c "$PY tools/build.py tests/core_app --host && \
 # SysEx between the computer and an app (APP_SYSEX, plat_sysex_send) in the host simulator: tests/sysex_app
 run sysex-app sh -c "$PY tools/build.py tests/sysex_app --host && \
     tests/sysex_app/build/host/sxtest_host tests/sysex_app/tests/sysex.txt tests/sysex_app/build/host"
+# the same over the computer's Bluetooth link (ble_sysex = true) in the host simulator: tests/blesx_app
+run blesx-app sh -c "$PY tools/build.py tests/blesx_app --host && \
+    tests/blesx_app/build/host/bstest_host tests/blesx_app/tests/blesx.txt tests/blesx_app/build/host"
 # the dim lights at any brightness (APP_DIM_LEVELS, plat_dim_ns) in the host simulator: tests/dim_app
 run dim-app sh -c "$PY tools/build.py tests/dim_app --host && \
     tests/dim_app/build/host/dimtest_host tests/dim_app/tests/dim.txt tests/dim_app/build/host"

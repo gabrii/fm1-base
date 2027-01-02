@@ -345,6 +345,10 @@ app.h); the build prints what it has.
                              FM1B_BLE_REMOTE=1 in the environment for one build): the computer's SysEx on its Bluetooth
                              MIDI link taken as USB's (fm1_remote.py, the screen reader, APP_SYSEX's tools), the answers
                              back over it; for a test while the USB port is a host (usb_drive). ~650 B of RAM
+  ble_sysex = true           with ble_stack = "own" and the app's APP_SYSEX: the app's SysEx over the computer's Bluetooth
+                             MIDI link too (FM1B_BLE_SYSEX, device/ble_sysex.h; FM1B_BLE_SYSEX=1 or 0 in the environment
+                             for one build); not in a build with ble_remote, which takes the app's with all the others.
+                             ~256 B of RAM
   ble_diag = false           with ble_stack = "own": the link layer's diagnostics left out (bt/ble/ble_diag.h BLE_DIAG 0:
                              its counters and event rings, ~2.4 KB of RAM, and the radio log's "BT ll" line); kept by default
   ble_midi_time = true       with ble_stack = "own": Bluetooth MIDI in by the sender's time (FM1B_BLE_MIDI_TIME): each
@@ -2232,6 +2236,9 @@ def opt_flags():
                                            ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"),
                                            ("mapps", "FM1B_MAPPS"))
             if (CONF.get(key, key in OPT_ON) and os.environ.get(flag) != "0") or os.environ.get(flag) == "1"]   # (FM1B_MIRROR=1: a build with it, fm1.toml as it is; FM1B_BACKUP=0: without)
+    if (BLE and not (CONF.get("ble_remote") or os.environ.get("FM1B_BLE_REMOTE") == "1") and
+            os.environ.get("FM1B_BLE_SYSEX", "1" if CONF.get("ble_sysex") else "0") == "1"):
+        flags.append("-DFM1B_BLE_SYSEX=1")          # the app's SysEx over the computer's Bluetooth link (ble_sysex.h)
     if "-DFM1B_MAPPS=1" in flags and "-DFM1B_SD=1" not in flags:
         raise SystemExit("fm1.toml mapps needs sd = true")
     if CONF.get("usb_drive"):

@@ -153,6 +153,11 @@ static int own_q_peek(uint32_t *pkt, uint32_t *t)
 static void own_q_pop(void) { out_r++; }
 static int own_stream_on(void) { return ble_midi_ready(); }
 static uint32_t own_stream_ms(void) { return now_us / 1000u; }
+#if BLE_SYSEX_TEST                            /* the app's SysEx over the link (fm1.toml ble_sysex), bt_own.c's calls */
+#define FM1B_BLE_SYSEX 1
+#include "../../device/ble_sysex.h"
+static int sx_on;                             /* (test_midi looks at a SysEx in the queue, as without the option) */
+#endif
 #include "../../device/bt_own_stream.h"
 #else
 int ble_app_midi_peek(uint32_t *pkt, uint32_t *t)
@@ -167,12 +172,23 @@ void ble_app_midi_pop(void) { out_r++; }
 #endif
 void ble_app_midi_in(uint32_t pkt, uint16_t ts, uint16_t last)
 {
+#if BLE_SYSEX_TEST
+    if (sx_on && bs_pkt(pkt))
+        return;
+#endif
     in_pkt[in_n % 512] = pkt;
     in_ts[in_n % 512] = ts;
     in_last[in_n % 512] = last;
     in_n++;
 }
-void ble_app_state(void) { state_calls++; }
+void ble_app_state(void)
+{
+#if BLE_SYSEX_TEST
+    if (!ble_connected())
+        bs_gone();
+#endif
+    state_calls++;
+}
 #if BLE_SMP_LEGACY
 static struct {
     int n;
@@ -890,6 +906,156 @@ static void test_stream(void)
     c_frames_done();
 }
 #endif
+#if BLE_SYSEX_TEST
+/* ---- the app's SysEx over the link (device/ble_sysex.h): needs BLE_STREAM_TEST's sink and stream */
+static int sx_write(const uint8_t *f, uint32_t n)   /* the central writes BLE-MIDI: a frame whole, 244 octets a write */
+{
+    uint8_t w[3 + 244];
+    uint32_t at = 0;
+    int writes = 0;
+    w[0] = 0x52, w[1] = 14, w[2] = 0;
+    while (at < n) {
+        uint32_t k = 3, room = 244;
+        w[k++] = 0x85, room--;
+        if (!at)
+            w[k++] = 0x81, room--;
+        while (room && at < n) {
+            if (f[at] == 0xF7u) {                 /* (the end has a time in front) */
+                if (room < 2u)
+                    break;
+                w[k++] = 0x81, room--;
+            }
+            w[k++] = f[at++], room--;
+        }
+        c_l2cap(4, w, (int)k);
+        writes++;
+    }
+    return writes;
+}
+static uint32_t sx_make(uint8_t *f, uint32_t n, uint32_t seed)   /* F0 .. F7, n bytes between */
+{
+    f[0] = 0xF0;
+    for (uint32_t i = 0; i < n; i++)
+        f[1 + i] = (uint8_t)((i * 5u + seed) & 0x7Fu);
+    f[1 + n] = 0xF7;
+    return n + 2u;
+}
+static void test_sysex(void)
+{
+    static uint8_t f[800], g[800], want[2400];
+    const uint8_t *p;
+    uint32_t n, lost0 = in_n, t0;
+    int w, ok, from, ev;
+    sx_on = 1;
+    plat_ble_stream(&SQ);
+    c_events(4);
+    c_frames_done();
+    n = sx_make(f, 238, 3);                    /* 240 bytes: one write, 80 packets in one interrupt */
+    w = sx_write(f, n);
+    c_event();
+    ok = bs_frame(&p, &n) && n == 238u && !memcmp(p, f + 1, 238);
+    check("sysex: a frame of 240 bytes in one write: whole, none of it in the MIDI queue", w == 1 && ok && in_n == lost0);
+    sx_write(g, sx_make(g, 20, 9));            /* one while it waits: dropped; a note beside it comes through */
+    c_att((const uint8_t[]){0x12, 14, 0, 0x85, 0x81, 0x90, 60, 100}, 8, &ev);
+    ok = bs_frame(&p, &n) && n == 238u && !memcmp(p, f + 1, 238) && in_n == lost0 + 1u;
+    bs_done();
+    check("sysex: one that comes while it waits is dropped, a note beside it kept", ok && !bs_frame(&p, &n));
+    w = sx_write(f, sx_make(f, 240, 4));       /* the longest: over two writes */
+    c_events(2);
+    ok = w == 2 && bs_frame(&p, &n) && n == 240u && !memcmp(p, f + 1, 240);
+    bs_done();
+    sx_write(f, sx_make(f, 241, 4));
+    c_events(2);
+    check("sysex: 240 bytes between F0 and F7 taken, over two writes; 241 dropped", ok && !bs_frame(&p, &n));
+
+    /* out: an answer longer than the MIDI queue, read from the app's buffer, with notes and the app's stream beside it */
+    sx_write(f, sx_make(f, 4, 1));
+    c_event();
+    bs_frame(&p, &n), bs_done();
+    ble_midi_dec_reset(&sq_dec);
+    sent_n = 0;
+    n = sx_make(g, 700, 2);
+    from = C.fr_n;
+    app_out(0x09 | 0x90 << 8 | 60 << 16 | 100 << 24, now_us / 1000u);   /* (queued before: first) */
+    t0 = now_us / 1000u;
+    ok = bs_out(g, n, t0) == 0 && bs_busy(t0) && bs_out(g, n, t0) < 0;
+    sq_frame(250, 7);
+    c_event();
+    ok = ok && bs_mid() && out_r == out_w;
+    app_out(0x09 | 0x90 << 8 | 62 << 16 | 100 << 24, now_us / 1000u);   /* (inside it: after its F7) */
+    for (ev = 1; bs_busy(now_us / 1000u) && ev < 50; ev++)
+        c_event();
+    c_events(4);
+    sq_notes(from, 0);
+    memcpy(want, "\x90\x3C\x64", 3);
+    memcpy(want + 3, g, n);
+    memcpy(want + 3 + n, "\x90\x3E\x64", 3);
+    memcpy(want + 6 + n, sq + (sq_w - 250u) % sizeof sq, 250);
+    printf("sysex: an answer of %u bytes in %d connection events\n", n, ev);
+    check("sysex: an answer of 702 bytes whole, a note before it, one after its F7, then the stream's frame",
+          ok && ev <= 4 && sent_n == n + 256u && !memcmp(sent_b, want, sent_n) && sq_r == sq_w);
+    /* the computer stops listening in the middle: given up after BS_OUT_MS, the next one whole */
+    plat_ble_stream(0);
+    n = sx_make(g, 700, 5);
+    bs_out(g, n, now_us / 1000u);
+    c_event();
+    ok = bs_mid();
+    c_att((const uint8_t[]){0x12, 15, 0, 0, 0}, 5, &ev);
+    c_events(2);
+    t0 = now_us / 1000u;
+    ok = ok && bs_busy(t0) && !bs_busy(t0 + BS_OUT_MS + 100u) && bs_out(g, 0, t0) < 0;
+    c_att((const uint8_t[]){0x12, 15, 0, 1, 0}, 5, &ev);
+    c_events(2);
+    c_frames_done();
+    ble_midi_dec_reset(&sq_dec);
+    sent_n = 0;
+    from = C.fr_n;
+    n = sx_make(g, 100, 6);
+    ok = ok && bs_out(g, n, now_us / 1000u) == 0;
+    c_events(3);
+    sq_notes(from, 0);
+    check("sysex: nobody listening: given up after a second, the next answer whole", ok && sent_n == n && !memcmp(sent_b, g, n));
+    c_events(2);
+    c_frames_done();
+}
+static void test_sysex_gone(void)
+{
+    static uint8_t f[800];
+    const uint8_t *p;
+    uint32_t n;
+    uint8_t d[2] = {LL_TERMINATE_IND, 0x13};
+    int r, ok;
+    ble_enable(1);
+    ok = connect(24, 300);
+    c_events(8);
+    c_att((const uint8_t[]){0x12, 15, 0, 1, 0}, 5, &r);
+    c_events(2);
+    sx_write(f, sx_make(f, 10, 1));
+    c_event();
+    ok = ok && bs_frame(&p, &n);
+    bs_done();
+    ok = ok && bs_out(f, sx_make(f, 700, 1), now_us / 1000u) == 0;
+    c_event();
+    ok = ok && bs_mid();
+    check("sysex: an answer half out", ok);
+    c_ctrl(d, 2);
+    c_event();
+    check("sysex: the link gone: given up at once, and a late answer refused", !ble_connected() && !bs_busy(now_us / 1000u) &&
+                                                                    bs_out(f, 20, now_us / 1000u) < 0);
+    ok = connect(24, 300);
+    c_events(8);
+    c_att((const uint8_t[]){0x12, 15, 0, 1, 0}, 5, &r);
+    sx_write(f, 5);                            /* (half a frame, no F7, then the link goes) */
+    c_events(2);
+    ok = ok && bs.on;
+    sx_write(f, sx_make(f, 10, 2));
+    c_event();
+    ok = ok && bs.ready;
+    c_ctrl(d, 2);
+    c_event();
+    check("sysex: a frame that waits when its link goes is dropped", ok && !bs_frame(&p, &n) && !bs.ready && !bs.on);
+}
+#endif
 
 /* Bluetooth audio streaming (op_bt.c bt_poll -> ble_sig_audio): the slower interval asked for, the fast one after */
 static void test_audio_interval(void)
@@ -1495,6 +1661,9 @@ int main(void)
 #if BLE_STREAM_TEST
     test_stream();
 #endif
+#if BLE_SYSEX_TEST
+    test_sysex();
+#endif
     test_audio_interval();
     test_l2cap();
     test_endings();
@@ -1507,6 +1676,9 @@ int main(void)
 #endif
 #if BLE_CENTRAL
     test_scan();
+#endif
+#if BLE_SYSEX_TEST
+    test_sysex_gone();
 #endif
     printf("%s\n", fails ? "BLE stack: FAILED" : "BLE stack: all passed");
     return fails != 0;
