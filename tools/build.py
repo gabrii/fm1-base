@@ -351,7 +351,7 @@ app.h); the build prints what it has.
   ble_sysex = true           with ble_stack = "own" and the app's APP_SYSEX: the app's SysEx over the computer's Bluetooth
                              MIDI link too (FM1B_BLE_SYSEX, device/ble_sysex.h; FM1B_BLE_SYSEX=1 or 0 in the environment
                              for one build); not in a build with ble_remote, which takes the app's with all the others.
-                             ~256 B of RAM
+                             ~264 B of RAM
   ble_diag = false           with ble_stack = "own": the link layer's diagnostics left out (bt/ble/ble_diag.h BLE_DIAG 0:
                              its counters and event rings, ~2.4 KB of RAM, and the radio log's "BT ll" line); kept by default
   ble_midi_time = true       with ble_stack = "own": Bluetooth MIDI in by the sender's time (FM1B_BLE_MIDI_TIME): each

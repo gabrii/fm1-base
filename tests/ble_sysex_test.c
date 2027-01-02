@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* device/ble_sysex.h on the host: the link's packets put together into the app's frame (notes and one-byte messages left
- * for the MIDI input, a second one while the first waits, a status inside, one too long: dropped), and the app's answer
- * read back out of its own buffer packet by packet, the same bytes at every length; given up after a second, and when
- * the link goes. On the stack, with real writes and notifications: tests/bt/ble_stack_test.c -DBLE_SYSEX_TEST */
+ * for the MIDI input, a second one while the first waits, a status inside, one too long, one without its F0: dropped), and
+ * the app's answer read back out of its own buffer packet by packet, the same bytes at every length; given up after a
+ * second, and when the link goes. On the stack, with real writes and notifications: tests/bt/ble_stack_test.c
+ * -DBLE_SYSEX_TEST */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +39,8 @@ int main(void)
     uint32_t n, q;
     uint8_t f[80], o[80];
     static const uint8_t ask[] = {0xF0, 0x7D, 1, 2, 3, 0xF7};
+    /* bytes with no F0 before them, from the start on: no frame */
+    assert(bs_pkt(pk(4, 1, 2, 3)) && bs_pkt(pk(6, 4, 0xF7, 0)) && !bs_frame(&p, &n));
     /* notes, a clock and a tune request (CIN 5, one byte) are the MIDI input's */
     assert(!bs_pkt(pk(9, 0x90, 60, 100)) && !bs_pkt(pk(15, 0xF8, 0, 0)) && !bs_pkt(pk(5, 0xF6, 0, 0)) && !bs_frame(&p, &n));
     for (uint32_t len = 1; len <= BS_MAX + 1u; len++) {  /* every length, the last one too long */
@@ -61,6 +64,7 @@ int main(void)
     assert(bs_pkt(pk(4, 0xF0, 1, 2)) && bs_pkt(pk(4, 0xF0, 3, 4)) && bs_pkt(pk(5, 0xF7, 0, 0)));
     assert(bs_frame(&p, &n) && n == 2 && p[0] == 3 && p[1] == 4);
     bs_done();
+    assert(bs_pkt(pk(5, 0xF7, 0, 0)) && !bs_frame(&p, &n));   /* (a second F7: not the same frame again) */
     /* out */
     for (n = 3; n <= 60; n++) {
         f[0] = 0xF0, f[n - 1] = 0xF7;
@@ -77,6 +81,9 @@ int main(void)
     assert(bs_frame(&p, &n) && !bs_out(f, 60, 5));
     bs_gone();
     assert(!bs_busy(5) && !bs_frame(&p, &n) && !bs.ready && bs_out(f, 60, 5) < 0 && !bs_busy(5));
+    assert(bs_pkt(pk(4, 0xF0, 1, 2)));                   /* (half a frame, the link gone: the rest of it is no frame) */
+    bs_gone();
+    assert(bs_pkt(pk(4, 3, 4, 5)) && bs_pkt(pk(6, 6, 0xF7, 0)) && !bs_frame(&p, &n));
     send(ask, sizeof ask);
     assert(bs_frame(&p, &n) && n == 4 && !bs_out(f, 60, 5) && drain(o) == 60);
     puts("ble sysex: ok");

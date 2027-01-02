@@ -14,10 +14,8 @@
  * listens: the stream is read only then) and own_stream_ms (the time a stream packet goes with, ms). Part of
  * bt_own.c; tests/bt/ble_stack_test.c -DBLE_STREAM_TEST builds it on the stack with a fake queue. */
 static const struct plat_ble_stream *volatile own_stream;
-static uint8_t own_from_stream;                   /* the packet peeked is the stream's (the interrupts' alone) */
-#if FM1B_BLE_SYSEX
-static uint8_t own_from_reply;                    /* ... is the answer's */
-#endif
+static uint8_t own_from_stream;                   /* the packet peeked is the stream's (the interrupts' alone); 2: the
+                                                   * answer's (ble_sysex.h) */
 
 int plat_ble_stream(const struct plat_ble_stream *s)
 {
@@ -32,9 +30,8 @@ BLE_API int ble_app_midi_peek(uint32_t *pkt, uint32_t *t_ms)
     int queued = own_q_peek(&q, &qt);
     own_from_stream = 0;
 #if FM1B_BLE_SYSEX
-    own_from_reply = 0;
     if (own_stream_on() && (bs_mid() || (!queued && !(s && s->mid()))) && bs_peek(pkt)) {
-        own_from_reply = 1;
+        own_from_stream = 2;
         *t_ms = own_stream_ms() & 0x1FFFu;
         return 1;
     }
@@ -54,8 +51,8 @@ BLE_API void ble_app_midi_pop(void)
 {
     const struct plat_ble_stream *s = own_stream;
 #if FM1B_BLE_SYSEX
-    if (own_from_reply) {
-        own_from_reply = 0;
+    if (own_from_stream == 2u) {
+        own_from_stream = 0;
         bs_pop();
         return;
     }

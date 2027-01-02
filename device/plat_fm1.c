@@ -277,7 +277,7 @@ uint32_t plat_sysex_room(void)
 {
 #if FM1B_BLE_SYSEX
     if (bs.route)
-        return bs.tn ? 0u : 0xFFFFu;            /* (one frame at a time, of any length: no ring) */
+        return bs.tn > 0 ? 0u : 0xFFFFu;        /* (one frame at a time, of any length: no ring) */
 #endif
     if (NX_ON())
         return 600u;                            /* (the peer's datagrams: no ring to wait for) */
