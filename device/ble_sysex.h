@@ -18,22 +18,25 @@
 #define BS_MAX 240u                       /* a frame's bytes between F0 and F7 */
 #endif
 #define BS_OUT_MS 1000u
+#ifndef APP_BLE_SYSEX_AT
+#define APP_BLE_SYSEX_AT                  /* app.h: where the frame's buffer goes, an attribute (plat.h) */
+#endif
 #ifndef RING_PUBLISH
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 #endif
 static struct {
     const uint8_t *volatile tx;           /* the answer going out, in the app's buffer: F0 .. F7 */
     volatile uint16_t tn, ta;             /* its length (0: none), the bytes of it sent */
-    volatile uint8_t ready;               /* b holds a whole frame for the main loop */
+    volatile uint8_t ready;               /* bs_b holds a whole frame for the main loop */
     volatile uint8_t link;                /* the computer's links so far, a count: a frame or an answer of one that
                                            * went is dropped */
-    uint8_t from;                         /* the link the frame in b came over */
+    uint8_t from;                         /* the link the frame in bs_b came over */
     uint8_t on;                           /* inside a frame (the interrupt's) */
     uint8_t route;                        /* what the app sends now is the link's (the main loop's) */
     uint16_t n;
     uint32_t t0;
-    uint8_t b[BS_MAX];
 } bs;
+static uint8_t bs_b[BS_MAX] APP_BLE_SYSEX_AT;   /* the frame (the first core's alone: the radio's interrupt, the main loop) */
 /* ---- the radio's interrupt */
 static int bs_pkt(uint32_t pkt)           /* a USB-MIDI packet from the computer: 1 taken (SysEx), 0 the MIDI input's */
 {
@@ -57,7 +60,7 @@ static int bs_pkt(uint32_t pkt)           /* a USB-MIDI packet from the computer
             if (b & 0x80u || bs.n >= BS_MAX)
                 bs.on = 0;
             else
-                bs.b[bs.n++] = b;
+                bs_b[bs.n++] = b;
         }
     }
     return 1;
@@ -104,7 +107,7 @@ static int bs_frame(const uint8_t **p, uint32_t *n)   /* the frame waiting (its 
         bs.ready = 0;
         return 0;
     }
-    *p = bs.b;
+    *p = bs_b;
     *n = bs.n;
     return 1;
 }
