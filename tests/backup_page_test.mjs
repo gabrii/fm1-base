@@ -251,7 +251,7 @@ const resealed = (b) => {                                      // its CRCs right
 }
 for (const identity of ["FM-1_016", "FM1_OFFICIAL_OPEN"]) {
   const e = await err(connect(new FakeFM1(other, { identity })));
-  check(e && e.code === "model" && e.message.includes(identity) && /can't save what that firmware keeps/.test(e.message) && /M-Flasher/.test(e.message),
+  check(e && e.code === "model" && e.message.includes(identity) && /can't save what that firmware keeps/.test(e.message) && e.message.includes("M-Flasher for the web"),
         `M-VAVE's firmware on the FM-1 (${identity}): said that this page can't save it, and what can`);
 }
 {
@@ -407,6 +407,10 @@ for (const identity of ["FM-1_016", "FM1_OFFICIAL_OPEN"]) {
   const top = html.slice(html.indexOf("<h1>"), html.indexOf('id="statusBox"')).replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
   check(top.includes("A backup holds only what Template keeps. It isn't a copy of the whole FM-1, and this page can't save what M-VAVE's own firmware"),
         "the page's top: a backup is Template's alone, not the whole FM-1");
+  const src = html.slice(html.indexOf("const esc ="), html.indexOf("\n", html.indexOf("const errHtml ="))), errHtml = new Function(src + "; return errHtml;")();
+  const e = await err(connect(new FakeFM1(other, { identity: "FM-1_016" }))), link = /<a href="(https:[^"]+)">M-Flasher\s+for the web<\/a>/;
+  check(e && errHtml(e).match(link)?.[1] === html.match(link)?.[1] && /not &lt;b&gt;/.test(errHtml({ message: "not <b>" })),
+        "the message for other firmware: M-Flasher for the web is a link there, the same as at the top, and nothing else is");
 }
 console.log(fails ? `backup page test FAILED (${fails})` : "backup page test passed");
 process.exit(fails ? 1 : 0);

@@ -77,7 +77,7 @@
   <p class="backup"><strong data-t="bakh">Back up first.</strong> <span data-t="confirmbak"></span>
     <a class="baklink" href="../backup/" target="_blank" rel="noopener"><span data-t="backuplink"></span><span class="sr" data-t="newtab"> (opens in a new tab)</span></a><br>
     <span data-t="bakother"></span>
-    <a href="https://github.com/tidelands/m-flasher" target="_blank" rel="noopener">M-Flasher<span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
+    <a href="https://jvitkauskas.github.io/m-apps/flasher/web/" target="_blank" rel="noopener"><span data-t="bakweb"></span><span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
   <p><button type="button" id="go" disabled data-t="install">Install</button></p>
   <label class="sr" for="bar" data-t="progress">Progress</label>
   <progress id="bar" max="100" value="0"></progress>
@@ -120,7 +120,7 @@
     <p class="backup"><strong data-t="bakh">Back up first.</strong> <span data-t="confirmbak"></span>
       <a class="baklink" href="../backup/" target="_blank" rel="noopener"><span data-t="backuplink"></span><span class="sr" data-t="newtab"> (opens in a new tab)</span></a><br>
       <span data-t="bakother"></span>
-      <a href="https://github.com/tidelands/m-flasher" target="_blank" rel="noopener">M-Flasher<span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
+      <a href="https://jvitkauskas.github.io/m-apps/flasher/web/" target="_blank" rel="noopener"><span data-t="bakweb"></span><span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
     <p class="opt"><input type="checkbox" id="bakok"><label for="bakok" data-t="bakok"></label></p>
     <p data-t="confirm1"></p>
     <p id="confirmboot" data-t="confirmboot"></p>
@@ -182,7 +182,7 @@ const TEXT = {
     confirm1: "書き込み中、FM-1 の画面には UPDATING と進み具合が出るか、暗いままになります。このページに「完了しました」と出るまで、USB ケーブルを抜いたり電源を切ったりしないでください。数分かかることがあります。",
     confirmboot: "ファームウェアの後に m-bootloader を書き込みます。FM-1 はその間にもう一度再起動します。",
     bakh: "先にバックアップを。", confirmbak: "書き込みで {{NAME}} に保存したものが消えることがあります。",
-    bakother: "FM-1 が別のファームウェア（M-VAVE 純正など）で動いている場合は、それに保存したものも消えることがあります。残したいときは、先に FM-1 のメモリ全体をバックアップしてください:",
+    bakother: "FM-1 が別のファームウェア（M-VAVE 純正など）で動いている場合は、それに保存したものも消えることがあります。残したいときは、先に FM-1 のメモリ全体をバックアップしてください:", bakweb: "M-Flasher ウェブ版（ベータ）",
     bakok: "バックアップを取った（または残したいものはない）",
     backuplink: "{{NAME}} をバックアップする", confirmgo: "書き込む", confirmcancel: "キャンセル",
     bootstart: "m-bootloader を書き込み中", bootwrite: "m-bootloader を書き込み中。FM-1 は自動で再起動します",
@@ -250,7 +250,7 @@ const TEXT = {
     confirm1: "While it is written, the FM-1's screen shows UPDATING and a bar, or stays dark. Don't unplug the USB cable or switch the FM-1 off until this page says Done. It can take several minutes.",
     confirmboot: "m-bootloader is written after the firmware: the FM-1 restarts once more for it.",
     bakh: "Back up first.", confirmbak: "Installing can lose what {{NAME}} has saved.",
-    bakother: "If the FM-1 runs other firmware now, such as M-VAVE's, what it has saved can be lost too. To keep that, back up the FM-1's whole memory first:",
+    bakother: "If the FM-1 runs other firmware now, such as M-VAVE's, what it has saved can be lost too. To keep that, back up the FM-1's whole memory first:", bakweb: "M-Flasher for the web (beta)",
     bakok: "I've backed up, or have nothing to keep.",
     backuplink: "Back up {{NAME}}", confirmgo: "Install", confirmcancel: "Cancel",
     bootstart: "Installing m-bootloader", bootwrite: "Installing m-bootloader: the FM-1 restarts by itself",
