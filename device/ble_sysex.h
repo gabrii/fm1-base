@@ -19,7 +19,7 @@
 #endif
 #define BS_OUT_MS 1000u
 #ifndef APP_BLE_SYSEX_AT
-#define APP_BLE_SYSEX_AT                  /* app.h: where the frame's buffer goes, an attribute (plat.h) */
+#define APP_BLE_SYSEX_AT                  /* app.h: where the frame's buffer and the state go, an attribute (plat.h) */
 #endif
 #ifndef RING_PUBLISH
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
@@ -32,7 +32,7 @@ static struct {
     uint32_t n;                           /* 0: not inside a frame, or one dropped; else 1 + its bytes so far (the interrupt's) */
     volatile uint8_t here;                /* the link the last whole frame came over hasn't gone */
     uint8_t route;                        /* what the app sends now is the link's (the main loop's) */
-} bs;
+} bs APP_BLE_SYSEX_AT;
 static uint8_t bs_b[BS_MAX] APP_BLE_SYSEX_AT;   /* the frame (the first core's alone: the radio's interrupt, the main loop) */
 /* ---- the radio's interrupt */
 static int bs_pkt(uint32_t pkt)           /* a USB-MIDI packet from the computer: 1 taken (SysEx), 0 the MIDI input's */
