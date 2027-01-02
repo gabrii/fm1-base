@@ -302,8 +302,9 @@ const PB = (() => {
   }
   // one part of a backup (a project: per objects from first + from * per on) at part to's place, everything else left out
   // (a restore leaves it as it is) -> a backup image of this version, whole (ids: every object's, in order: an older
-  // image's list is shorter, and a restore erases what a list ends before)
-  function only(image, { first, per, ids }, from, to) {
+  // image's list is shorter, and a restore erases what a list ends before). moved: the app's, a part's object n (from 0)
+  // as it has to be in another place (one that holds its own place's number)
+  function only(image, { first, per, ids, moved = (data) => data }, from, to) {
     const { objs, flags } = parse(image), at = first + to * per;
     const out = [...MAGIC, VERSION & 0xFF, VERSION >> 8, ids.length & 0xFF, ids.length >> 8, ...le32(flags)];
     out.push(...le32(crc32(out)));
@@ -311,7 +312,10 @@ const PB = (() => {
       const o = i >= at && i < at + per ? objs[first + from * per + i - at] : null;
       out.push(obj & 0xFF, obj >> 8);
       if (!o || o.left) out.push(LEFT & 0xFF, LEFT >> 8, 0, 0, 0, 0);
-      else out.push(o.data.length & 0xFF, o.data.length >> 8, ...le32(crc32(o.data)), ...o.data);
+      else {
+        const data = moved(o.data, i - at);
+        out.push(data.length & 0xFF, data.length >> 8, ...le32(crc32(data)), ...data);
+      }
     });
     return Uint8Array.from([...out, ...le32(crc32(out))]);
   }
