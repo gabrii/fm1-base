@@ -403,6 +403,12 @@ app.h); the build prints what it has.
                              `ir_pass IN.ll OUT.ll [UNIT]` (UNIT: an o2 unit's path relative to APP_DIR; none for
                              unity.c), then compiles OUT.ll at the unit's level (an app marking its cold code
                              minsize: Melodee's idea). Without changes the round trip makes the same code
+  outline = ["unity", "core/ui.c"]   with ir_pass: those units' code with LLVM's machine outliner: the instruction
+                             runs several functions share become one function they call (smaller, a call and a return
+                             slower there). All of a unit's functions but those the pass marks nooutline (it gets
+                             FM1B_OUTLINE=1 for these units): its sound and interrupt side; RAM code never is
+  ld_flags = ["-O2", "--icf=safe"]   more flags for the linker (LLVM's ld.lld): -O2 stores strings that end alike once;
+                             --icf=safe keeps one of several identical functions (never one whose address is taken)
   asm_pass = "tools/loops.py"   with ir_pass and the open toolchain: a pass over the assembly of the o2 units in asm_units
                              (["dsp/voice.c"]), `asm_pass IN.s OUT.s UNIT IN.o` (IN.o: the compiler's object of the same
                              code); the unit's object is made from OUT.s, or stays IN.o when the pass writes none
@@ -1620,9 +1626,15 @@ def build_app():
     if errors:                                    # (the store refuses those sectors at run time: st_erase -8)
         raise SystemExit("build: app.h's store is not where the store may be:\n  " + "\n  ".join(errors))
     if ir:                                        # the pass, then each unit's code from its IR at its own level
+        outline = CONF.get("outline", [])         # (the units whose shared instruction runs become functions: see the top)
+
+        def outlined(unit):
+            return ["-mllvm", "-enable-machine-outliner"] if unit in outline else []
+
         def ir_pass(src, dst, unit=None):
             r = subprocess.run([sys.executable, str(APP / ir), str(src), str(dst), *([unit] if unit else [])],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True,
+                               env={**os.environ, "FM1B_OUTLINE": "1" if (unit or "unity") in outline else "0"})
             sys.stdout.write(r.stdout)
             if r.returncode:
                 sys.stderr.write(r.stderr)
@@ -1631,15 +1643,15 @@ def build_app():
         for f, o in o2_units:
             ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), os.path.relpath(f, APP))
         opt = [f for f in flags if not f.startswith(("-I", "-D", "-W"))]
-        cg = [("cc", *opt, "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
-              *[("cc", *o2_level(opt, f, os_units), "-c", o.with_suffix(".pass.ll"), "-o", o)
+        cg = [("cc", *opt, *outlined("unity"), "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
+              *[("cc", *o2_level(opt, f, os_units), *outlined(os.path.relpath(f, APP)), "-c", o.with_suffix(".pass.ll"), "-o", o)
                 for f, o in o2_units]]
         if os.environ.get("FM1B_OPT_IR") == "1" or CONF.get("stack_check"):   # each unit's IR as its code is made from it (the optimiser's
             # output, the backend's input: tools/stack_depth.py resolves the indirect calls on it)
             cg += [(*c[:-4], "-S", "-emit-llvm", c[-3], "-o", Path(str(c[-1])).with_suffix(".opt.ll")) for c in cg]
         asm_pass = CONF.get("asm_pass") if OPEN else None
         by_asm = [(f, o) for f, o in o2_units if asm_pass and os.path.relpath(f, APP) in CONF.get("asm_units", [])]
-        cg += [("cc", *o2_level(opt, f, os_units), "-S", o.with_suffix(".pass.ll"), "-o", o.with_suffix(".s")) for f, o in by_asm]
+        cg += [("cc", *o2_level(opt, f, os_units), *outlined(os.path.relpath(f, APP)), "-S", o.with_suffix(".pass.ll"), "-o", o.with_suffix(".s")) for f, o in by_asm]
         tc_all(*cg)
         for f, o in by_asm:                       # the app's pass over their assembly, and their objects from that
             out = o.with_suffix(".pass.s")
@@ -1673,7 +1685,7 @@ def build_app():
     if not WIFI and stacks() != STACKS:          # (other stack sizes: the SRAM's end and the bands moved)
         ld = stack_script(ld)
     LAYOUT = memory_regions(ld.read_text())
-    tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
+    tc("pi32v2/bin/ld", *lto, *CONF.get("ld_flags", []), "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
        *b_libs, "-o", elf)
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)

@@ -629,6 +629,32 @@ int main(void)
             check(txlog[m0 % TXMAX].ack && txlog[m0 % TXMAX].wcid == JN_WCID && !memcmp(txlog[m0 % TXMAX].f + 4, omac, 6) &&
                   !(txlog[m0 % TXMAX].f[1] & 0x43u), "... acknowledged by the MAC, the plain WCID, open, ad-hoc");
             check(plat_net_udp_send(20808, 0xA9FE0606u, 20808, "PING", 4) != 0, "an address never heard: not sent");
+            {                                     /* a jank beside a router: it cannot acknowledge the group's unicast (jn_mark) */
+                static const uint8_t unit[6] = {0x02, 0x6A, 0x6B, 1, 2, 3}, node[6] = {0x06, 0x6A, 0x6B, 1, 2, 3}, sent[6] = {0x07, 0x6A, 0x6B, 1, 2, 3};
+                struct wifi_ip j;
+                const struct txe *e;
+                wifi_ip_ibss_init(&j, node, jnk.n.bssid, 0xA9FE0707u, 0);
+                n = wifi_ip_send_udp(&j, 20808, 0xE04C4E4Bu, 20808, (const uint8_t *)"LINK", 4, fr);
+                jn_rx(fr, n, -40, now_us());
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && e->ack && !memcmp(e->f + 4, node, 6), "a jank with no router: plain unicast, acknowledged");
+                (void)jn_lock_build(fr, unit, jnk.n.bssid, JN_LOCK_LOCKED | JN_LOCK_ROUTER, jnk.n.ch, 1u, 1u);
+                jn_rx(fr, JN_LOCK_LEN, -40, now_us());
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && !e->ack && !memcmp(e->f + 4, sent, 6),
+                      "its LOCK says a router: sent group-addressed, no acknowledgement waited for");
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0505u, 20808, "PING", 4) == 0 && e->ack && !memcmp(e->f + 4, omac, 6), "... another FM-1's unicast as ever");
+                (void)jn_lock_build(fr, unit, jnk.n.bssid, JN_LOCK_ROUTER, jnk.n.ch, 1u, 2u);
+                jn_rx(fr, JN_LOCK_LEN, -40, now_us());
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && e->ack && !memcmp(e->f + 4, node, 6), "... its UNLOCK: plain unicast again");
+                (void)jn_lock_build(fr, unit, jnk.n.bssid, JN_LOCK_LOCKED | JN_LOCK_ROUTER, jnk.n.ch, 1u, 3u);
+                jn_rx(fr, JN_LOCK_LEN, -40, now_us());
+                ms += JN_HEARD_MS + 1u;
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && e->ack, "... and no LOCK for 3 s: plain unicast again");
+            }
             {
                 struct wifi_ip c2;
                 uint32_t mine = wl.ip.ip, g1 = group_rx;
@@ -674,6 +700,19 @@ int main(void)
         wc.ap.ch = 6;
         jn_poll();
         check(jnk.up && jnk.beside && !wl.jn && jnk.n.ch == 6 && plat_wifi_jank_ch() == 6 && plat_wifi_jank_why() == 0, "joined on channel 6: the group is on 6, beside the station");
+        {
+            uint8_t st = wc.st;
+            wc.st = WC_UP;
+            wt_poll();
+            check(wt.filt == 1u, "the group beside: the filter lets another BSSID in");
+            jnk.beside = 0;
+            wt_poll();
+            check(wt.filt == 2u, "the router alone: no other BSSID");
+            jnk.beside = 1;
+            wt_poll();
+            check(wt.filt == 1u, "the group back: its frames come in again");
+            wc.st = st;
+        }
         check(wl.joined && wl.ip.ip == 0xC0A80010u && plat_wifi_state() != WIFI_ON, "the station's service and address are as they were");
         m0 = ntx;
         ms += JN_LOCK_MS;
@@ -713,6 +752,70 @@ int main(void)
         check(plat_wifi_jank_why() == 2, "... with its reason");
         wl.joined = wl.on = 0;
         wl.ip.ip = 0;
+        /* 13d. both switches ON and no router: the group on its own channel, the manager's search for a saved network a channel at a time */
+        plat_wifi_mode(WIFI_MODE_OFF);
+        tick(300);
+        {
+            uint8_t key[32] = {1};
+            uint32_t seen = 0, away = 0, n = 0, ip, sent_away = 0, filt_bad = 0;
+            check(wn_put(&wn_st, (const uint8_t *)"HOME", 4, key) == 0, "a saved network, not in reach");
+            wn_st.mode = WN_MODE_AUTO;
+            (void)wn_set_jank(&wn_st, 1);
+            tick(500);
+            check(jnk.up && !jnk.beside && wl.jn && fm1_fake_ch == 1u && plat_wifi_jank_why() == 0 && plat_wifi_jank_locked() == 0,
+                  "WI-FI ON, no router: the group is on its own channel, not waiting");
+            tick(5000);                               /* (the first search, the quick one, done) */
+            check(jnk.up && wc.st == WC_IDLE && wc.sweeps >= 1u, "... the first search is over within 5 s");
+            ip = wl.ip.ip;
+            check(ip >> 16 == 0xA9FEu, "... at its own address");
+            check(reg(FM1_WIFI_RX_FILTER) == WT_FILT_BSS && wt.filt, "... and the group's receive filter is back after it (not everything in)");
+            wc.sweeps = 1u, wc.t_retry = ms - WC_RETRY_MS;   /* (AUTO's search is due, not the first one) */
+            m0 = wc.sweeps;
+            for (i = 0; i < 4000u && wc.sweeps == m0; i++) {
+                uint32_t t0 = ntx;
+                int was = fm1_fake_ch != 1u;
+                tick(5);
+                seen |= 1u << fm1_fake_ch;
+                n++;
+                away += fm1_fake_ch != 1u;
+                filt_bad += reg(FM1_WIFI_RX_FILTER) != (jnk.off ? FM1_WIFI_RX_FILTER_ALL : WT_FILT_BSS);
+                sent_away += was && fm1_fake_ch != 1u && ntx != t0;
+                if (!jnk.up || wl.ip.ip != ip)
+                    break;
+            }
+            check(wc.sweeps == m0 + 1u && seen == 0x3FFEu, "the search heard channels 1..13");
+            check(jnk.up && wl.ip.ip == ip, "... the group's service never stopped");
+            check(away * 100u < n * 20u, "... away less than a fifth of the time");
+            check(sent_away == 0u, "... nothing sent on another channel");
+            check(filt_bad == 0u, "... everything in while the scan listens (beacons), the group's filter on its own, at every step");
+            tick(5);
+            check(fm1_fake_ch == 1u && !jnk.off, "... and back on the group's channel after it");
+            plat_wifi_scanning(1);
+            m0 = wc.sweeps;
+            for (i = 0; i < 1000u && wc.sweeps == m0; i++)
+                tick(5);
+            check(wc.sweeps == m0 + 1u && i * 5u < 4500u, "the list on screen: its first sweep is a quick one");
+            for (away = n = i = 0; i < 4000u && wc.sweeps == m0 + 1u; i++) {
+                plat_wifi_scanning(1);                /* (as the app does, every pass) */
+                tick(5);
+                n++;
+                away += fm1_fake_ch != 1u;
+            }
+            check(wc.sweeps == m0 + 2u && away * 100u < n * 20u, "... the next ones leave the group its channel (Link can measure)");
+            for (i = 0; i < 400u && fm1_fake_ch == 1u; i++)
+                tick(5);
+            check(jnk.off, "... and go on while the list is there");
+            plat_wifi_mode(WIFI_MODE_JANK);
+            tick(5);
+            check(jnk.up && fm1_fake_ch == 1u && !jnk.off && wl.ip.ip == ip, "WI-FI turned OFF on another channel: back on the group's");
+            wn_st.mode = WN_MODE_AUTO;
+            tick(50);
+            check(jnk.up && wl.ip.ip == ip, "WI-FI turned ON: the group plays on");
+            wc_to(WC_PMK);
+            jn_poll();
+            check(!jnk.up && !wl.on && plat_wifi_jank_why() == 1, "a join takes the radio: JANK waits");
+            wn_forget(&wn_st, (uint32_t)wn_find(&wn_st, (const uint8_t *)"HOME", 4));
+        }
         plat_wifi_mode(WIFI_MODE_AP);                 /* (as the block before left it) */
         tick(300);
         run_until_up();
