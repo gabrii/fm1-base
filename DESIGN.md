@@ -10,7 +10,7 @@ FoMni-1, X0X, CTL-1 and the other firmwares share today, made into one maintaine
 
 | Source | Why it may be MPL-2.0 |
 | --- | --- |
-| Leo Kuroshita's code from Felucca | his permission, recorded in hugelton/felucca-bsp#4; his name in `CREDITS.md` |
+| Leo Kuroshita's code from Felucca | his permission, recorded in tidelands/fm1-bsp#4; his name in `CREDITS.md` |
 | Charles Vestal's code (the firmwares' platform layer: X0X, FoMni and the rest) | his own |
 | keremimo's code | only what he has agreed to on the record (felucca-bsp#3; the second-core start once its PR has his comment; Melodee's code, 2026-10-31: LICENSING.md) |
 
