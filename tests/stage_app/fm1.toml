@@ -1,0 +1,11 @@
+# The stage test app's build settings (tools/build.py): an app with a pooled store and APP_STORE_STAGE, for
+# tests/nor_store_test.py in the host simulator, on its own store and on the FM-1's (FM1B_HOST_NOR=1)
+name = "STTEST"
+id_prefix = "FM-1_14"          # package identity: dev FM-1_1400
+usb_manufacturer = "fm1-base"
+usb_product = "STTEST FM-1"
+o2 = []
+words = "words.tsv"
+licence = "MPL-2.0"
+backup = true
+backup_ext = "stt"

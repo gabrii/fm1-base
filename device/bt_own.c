@@ -147,6 +147,10 @@ BLE_API void ble_app_midi_in(uint32_t pkt, uint16_t ts, uint16_t last_ts)
 #if !FM1B_BLE_MIDI_TIME
     (void)last_ts;
 #endif
+#if FM1B_BLE_SYSEX
+    if (own_role == 1u && bs_pkt(pkt))            /* the computer's SysEx: the app's (ble_sysex.h) */
+        return;
+#endif
     if (oi_w - oi_r >= IQ) {
         oi_lost++;
         return;
@@ -166,6 +170,10 @@ BLE_API void ble_app_state(void)
     own_role = ble_central_state() != BLE_CS_IDLE ? 2u : ble_connected() ? 1u : 0u;
 #else
     own_role = ble_connected() ? 1u : 0u;
+#endif
+#if FM1B_BLE_SYSEX
+    if (own_role != 1u)
+        bs_gone();
 #endif
     own_events++;
 }
