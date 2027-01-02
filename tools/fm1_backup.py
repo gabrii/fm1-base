@@ -310,12 +310,17 @@ def backup(backend, path, port=None, out=sys.stdout, kind=ANY, magic=None):
 def serve(link, image, out, kind=ANY):
     """answer the FM-1's read requests until it reports; -> 0 restored, else its error code"""
     last, idle, asked = time.monotonic(), DELAY["first"], 0
+    sel = again = False                 # (asked for the file again after SEL: what was there is erased, backup.c rs_late)
+    partly = "it has only a part of the backup now. Restore it again to finish it"
     while True:
         pkt = link.read(DELAY["poll"])
         if pkt is None:
             if link.lost:
-                raise I.InstallError("lost", "the FM-1 was disconnected: nothing was changed unless it said so")
+                raise I.InstallError("lost", "the FM-1 was disconnected: " +
+                                     (partly if again else "nothing was changed unless it said so"))
             if time.monotonic() - last > idle:
+                if again:
+                    raise I.InstallError("stopped", f"the FM-1 stopped asking: {partly}")
                 raise I.InstallError("stopped", "the FM-1 stopped asking: nothing changed" if asked else
                                      "the FM-1 does not answer (" + (f"an older {kind.name}, without restore?)"
                                                                      if kind.named else "a firmware without restore?)"))
@@ -330,14 +335,17 @@ def serve(link, image, out, kind=ANY):
             if addr == ASK_ADDR:
                 print("\rreceived and checked. On the FM-1: RESTORE FROM USB? SEL yes, HOME no\033[K", file=out,
                       flush=True)
-                idle = DELAY["ask"]
+                idle, sel = DELAY["ask"], True
                 continue
+            if again and addr & 0xFF000000 == FAIL_ADDR:
+                raise I.InstallError("partly", f"{errors(kind).get(addr & 0xFFFF, 'code %d' % (addr & 0xFFFF))}: {partly}")
             return 0 if addr == OK_ADDR else (addr & 0xFFFF) or 99
+        again = sel
         if n > I.MAXDATA or addr >= len(image):
             raise I.InstallError("badreq", f"the FM-1 asked for {addr:#x}+{n}, outside the backup")
         data = image[addr:addr + n]
         if not link.send(I.response(addr, data + bytes(n - len(data)), fl)):
-            raise I.InstallError("lost", "the FM-1 was disconnected")
+            raise I.InstallError("lost", "the FM-1 was disconnected" + (f": {partly}" if again else ""))
         print(f"\rsending {min(addr + n, len(image)) * 100 // len(image):3d}%\033[K", end="", file=out, flush=True)
 
 
