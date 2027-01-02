@@ -29,7 +29,8 @@ fm1-base firmware gives (tools/fm1ports.py). Needs mido with python-rtmidi.
 
 Exit codes: 0 done, 1 cancelled or other error, 2 bad arguments or package,
 3 FM-1 not found, 4 connection lost or the device stopped, 5 timeout (no
-loader / no restart), 6 wrong model, or another identity after the install.
+loader / no restart), 6 wrong model, an FM-1 that waits for another package
+(an earlier install, cut off), or another identity after the install.
 """
 import argparse
 import binascii
@@ -58,6 +59,7 @@ MAXDATA = 512
 # of the sector table at TABLE + flash.bin's offset (per 4 KiB sector of flash.bin: CRC16 and CRC-32, little-endian)
 FAST_CMD, CHECK_CMD = 0x31, 0x32
 FAST_CHUNK = 4096
+APP_SECTOR = 4                                  # flash.bin's first sector of the app area (0x4000), which the loader writes
 TABLE, TABLE_END = 0xD0000000, 0xE0000000
 BLOCKS, BLK, KEEP = 20, 0x30, 0x2F
 LOADER_MARK = b"FELUCCA-LOADER-1"
@@ -65,7 +67,7 @@ LOADER_MARK = b"FELUCCA-LOADER-1"
 # seconds; the tests shorten them
 DELAY = {"open": 0.3, "start": 2.0, "start_fast": 0.05, "fast_hello": 0.5, "reply": 0.01, "loader": 3.0, "reboot": 3.0,
          "retry": 1.0, "poll": 1.0, "hs": 1.0, "hs_full": 0.6, "idle_check": 8.0, "idle_write": 180.0,
-         "wait_loader": 30.0, "wait_reboot": 40.0, "hello": fm1ports.TIMEOUT}
+         "wait_loader": 30.0, "wait_reboot": 40.0, "give_up": 1.0, "hello": fm1ports.TIMEOUT}
 
 # M-VAVE's FM1 Open firmware (V10, 2026-10): its updater takes only a package it has been told about
 # first (cmd 49 reads its state, cmd 50 arms it with the image length and the package's SHA-256); then
@@ -81,7 +83,7 @@ def is_stock(product):
     return re.fullmatch(r"FM-1_0\d\d", product) is not None and product != "FM-1_099"
 
 EXIT = {"usage": 2, "badpkg": 2, "notfound": 3, "model": 6, "open": 6, "lost": 4, "stopped": 4, "badreq": 4,
-        "noloader": 5, "noreturn": 5, "mismatch": 6}
+        "noloader": 5, "noreturn": 5, "mismatch": 6, "unfinished": 6}
 
 
 class InstallError(Exception):
@@ -501,12 +503,28 @@ class Updater:
                 return True
         return False
 
+    def give_up(self, link):
+        """a fast session left: what the loader still asks is answered with zeros, which its table refuses, and it gives
+        the session up with nothing written. Left alone it would ask for 15 s more, and an install begun in those would
+        go on with it, then with the classic one: no cmd 0x32 to tell whose loader it is"""
+        while (pkt := link.read(DELAY["give_up"])) is not None:
+            if r := parse_request(pkt):
+                if r[1] >= TABLE_END:
+                    return
+                link.send(response(r[1], bytes(r[2]), r[0]))
+
     def write(self, ota, image, step, classic=False):
-        """step 2: the loader reads and writes the package (the fast install when it says yes), then restarts"""
+        """step 2: the loader reads and writes the package (the fast install when it says yes), then restarts.
+        A loader writes up to where its own package's app area ends, whatever package it is given: a longer one is cut
+        short and doesn't start, with no loader left. One found waiting may be another package's: in the fast install
+        its cmd 0x32 says how many sectors it writes, and another number than this package's stops it there. By then it
+        has written the first few sectors; the package it waits for writes them again. A fast session it kept and then
+        gives up was another package's too: stopped before the classic one that follows"""
         step("write", 0)
         fast = not classic and self.fast_hello(ota.link)
         step("mode", "fast" if fast else "classic")
         bar = {"pct": 0, "off": None, "n": 0}
+        kept = False
 
         def show(pct):                                  # the bar never goes back
             if pct > bar["pct"]:
@@ -514,6 +532,10 @@ class Updater:
                 step("write", pct)
 
         def read(k, addr, n):
+            nonlocal kept
+            kept = kept or (not fast and n == FAST_CHUNK)
+            if kept and addr == 0:
+                raise InstallError("stopped", "the loader gave up the install it was in. Run the install again")
             if TABLE <= addr < TABLE_END:               # the table: flash.bin's offset and its sectors
                 bar["off"], bar["n"] = addr - TABLE, n // 6
             elif bar["off"] is not None:                # a sector of the fast install
@@ -523,14 +545,25 @@ class Updater:
                 step("write", min(99, (addr + n) * 100 // len(image)))
 
         def checked(k, n):                              # cmd 0x32: the app area's sectors compared, kept or written
+            if bar["n"] and n != bar["n"] - APP_SECTOR:
+                raise InstallError("unfinished", "the FM-1 still waits for the rest of another install, and this package "
+                                   f"wouldn't start there (the loader writes {n} sectors, it has {bar['n'] - APP_SECTOR}), "
+                                   "so this install was stopped. Finish the other one first, with the package it was "
+                                   "begun with; then you can install this one")
             if n:
                 show(min(99, k * 100 // n))
 
         ota.link.send(UPGRADE)
         time.sleep(DELAY["start_fast" if fast else "start"])
-        served, finished, lost = self.serve(ota.link, image, FINISH_WRITE, DELAY["idle_write"], read,
-                                            loader=True, fast=fast, checked=checked)
-        ota.link.close()
+        try:
+            served, finished, lost = self.serve(ota.link, image, FINISH_WRITE, DELAY["idle_write"], read,
+                                                loader=True, fast=fast, checked=checked)
+        except InstallError:
+            if fast or kept:
+                self.give_up(ota.link)
+            raise
+        finally:
+            ota.link.close()
         if not finished:
             raise InstallError("lost" if lost else "stopped",
                                f"the loader {'was disconnected' if lost else 'stopped answering'} after "

@@ -27,6 +27,7 @@ export const HS_FULL = [0xF0, 0x00, 0x32, 0x45, 0x08, 0x00, 0x00, 0x40, 0x00, 0x
 const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
 const MAXDATA = 512;
 const FAST_CMD = 0x31, CHECK_CMD = 0x32, FAST_CHUNK = 4096, TABLE = 0xD0000000, TABLE_END = 0xE0000000;
+const APP_SECTOR = 4;                            // flash.bin's first sector of the app area (0x4000), all the loader writes
 const LOADER_MARK = [..."FELUCCA-LOADER-1"].map((c) => c.charCodeAt(0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Linux and ChromeOS: a 4 KiB answer of the fast install is a 4.7 KB SysEx message, and ALSA's sequencer drops what does
@@ -58,7 +59,8 @@ const IS_STOCK = (product) => /^FM-1_0\d\d$/.test(product) && product !== "FM-1_
 export const IS_MVAVE_LOADER = (id) => /^ota-FM-1_0\d\d$/i.test(id.text) || OPEN_LOADER_RE.test(id.text);
 
 // errors carry a code the pages translate: notfound, model, stopped, noloader, lost, noreturn,
-// mismatch (detail: the identity the device reports), badreq, foreign (detail: the loader's identity)
+// mismatch (detail: the identity the device reports), badreq, foreign (detail: the loader's identity), unfinished (the
+// loader waits for another package than this one)
 function fail(code, msg, detail = "") { const e = new Error(msg); e.code = code; e.detail = detail; return e; }
 
 export function pack7(data) {
@@ -264,6 +266,17 @@ async function fastHello(link) {
     if (f && f.cmd === FAST_CMD && f.body.length === 3 && f.body[0] === 1 && (f.body[1] | (f.body[2] << 8)) >= FAST_CHUNK) return true;
   }
   return false;
+}
+
+// a fast session left: what the loader still asks is answered with zeros, which its table refuses, and it gives the session
+// up with nothing written. Left alone it would ask for 15 s more, and an install begun in those would go on with it, then
+// with the classic one: no cmd 0x32 to tell whose loader it is
+async function giveUp(link) {
+  for (;;) {
+    const pkt = await link.read(1000), r = pkt && parseRequest(pkt);
+    if (!pkt || (r && r.addr >= TABLE_END)) return;
+    if (r) link.send(response(r.addr, new Array(r.len).fill(0), r.fl));
+  }
 }
 
 // send a command -> the payload of its reply, or null
@@ -541,23 +554,37 @@ export class Updater {
   // step 2 with the loader found by find()/waitFor(): the fast install when the loader answers its hello (not with
   // this.classic, nor for a package without a Felucca loader), else the classic one. step("write", served, bytes) as
   // before; in the fast install step("write", served, bytes, pct) with pct the share of the app area compared or
-  // written (0..99, never back), and step("mode", "fast" | "classic") first
+  // written (0..99, never back), and step("mode", "fast" | "classic") first.
+  // A loader writes up to where its own package's app area ends, whatever package it is given: a longer one is cut short
+  // and doesn't start, with no loader left. A waiting one may be another package's (another firmware's, edition's or
+  // version's): in the fast install its cmd 0x32 says how many sectors it writes, and another number than this package's
+  // stops it there (unfinished). By then it has written the first few sectors; the package it waits for writes them again.
+  // A fast session it kept and then gives up was another package's too: stopped before the classic one that follows
   async write(ota, image, step) {
     const fast = !this.classic && hasLoader(image) && await fastHello(ota.link);
     step("mode", fast ? "fast" : "classic");
-    let pct = 0, off = null, n = 0;
+    let pct = 0, off = null, n = 0, kept = false;
     const show = (p, served, bytes) => { if (p > pct) { pct = p; step("write", served, bytes, pct); } };
     const onRead = (served, bytes, addr, len) => {
+      if (!fast && len === FAST_CHUNK) kept = true;
+      if (kept && addr === 0) throw fail("stopped", "the loader gave up the install it was in: press Install again");
       if (addr >= TABLE && addr < TABLE_END) { off = addr - TABLE; n = Math.floor(len / 6); }
       else if (off !== null) { if (n && addr >= off) show(Math.min(99, Math.floor(((Math.floor((addr - off) / FAST_CHUNK) + 1) * 100) / n)), served, bytes); }
       else step("write", served, bytes);
     };
-    const onCheck = (k, total) => { if (total) show(Math.min(99, Math.floor((k * 100) / total)), 0, 0); };
+    const onCheck = (k, total) => {
+      const mine = n - APP_SECTOR;
+      if (n && total !== mine) throw fail("unfinished", `the loader writes ${total} sectors, this package has ${mine}: it waits for another one`);
+      if (total) show(Math.min(99, Math.floor((k * 100) / total)), 0, 0);
+    };
     ota.link.send(UPGRADE);
     await sleep(fast ? 50 : 2000);
-    const s2 = await this.serve(ota.link, image, 0xF0000000, 180000, onRead, { loader: true, fast, onCheck });
-    ota.link.close();
-    return s2;
+    try {
+      return await this.serve(ota.link, image, 0xF0000000, 180000, onRead, { loader: true, fast, onCheck });
+    } catch (e) {
+      if (fast || kept) await giveUp(ota.link);
+      throw e;
+    } finally { ota.link.close(); }
   }
 
   // resume: the device is already in update mode (loader) -> true when the write finished. With the product, a loader of
