@@ -66,6 +66,11 @@ ignoreUntil = 2027-01-15
 reason = "gcc-14 (libstdc++ std::from_chars over-read) in the distroless build image: no fix in any Debian release yet (published 2026-10-30); offline, unprivileged compile-only container"
 
 [[IgnoredVulns]]
+id = "DEBIAN-CVE-2026-159686"
+ignoreUntil = 2027-01-15
+reason = "gcc-14 (Arm's -mcmse: FPSCR not saved over a non-secure call) in the distroless build image: no fix in any Debian release yet; the FM-1's code isn't Arm's and gcc doesn't build it; offline, unprivileged compile-only container"
+
+[[IgnoredVulns]]
 id = "DEBIAN-CVE-2026-95619"
 ignoreUntil = 2027-01-15
 reason = "gcc-14 in the distroless build image: no fix in Debian 13 yet; offline, unprivileged compile-only container"

@@ -282,6 +282,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   headphones = true          the headphone jack read every main-loop pass, debounced (FM1B_HEADPHONES: device/plat_hp.c,
                              felucca-bsp's boards/fm1/fm1_jack.h, PB5): plat_headphones 1 / 0; without it -1 on the
                              device, nothing read (the host simulator's script jack in / jack out either way)
+  speaker_mono = true        both channels mixed for the built-in speaker, which plays the left one alone, while no
+                             headphones are in (FM1B_SPEAKER_MONO: device/spk_mono.h; needs headphones = true). The USB
+                             recording, Bluetooth audio, the simulator and the emulator stay stereo
   backlight = true           the screen's brightness, plat_backlight (FM1B_BACKLIGHT: device/plat_fm1.c, PA2 from the
                              10 kHz tick); without it the screen is always full, plat_backlight does nothing, and
                              none of its code is built (~180 B of flash and a little of every tick)
@@ -2236,7 +2239,8 @@ def opt_flags():
     """the optional parts an fm1.toml turns on that need no SDK: the same on the device, the host and the web"""
     flags = [f"-D{flag}=1" for key, flag in (("mirror", "FM1B_MIRROR"), ("backup", "FM1B_BACKUP"), ("cpu2", "FM1B_CPU2"), ("usb_host", "FM1B_USB_HOST"), ("msc", "FM1B_MSC"), ("sd", "FM1B_SD"),
                                            ("resources", "FM1B_RES"), ("lcd_panel", "FM1B_LCD_PANEL"), ("xdata2", "FM1B_XDATA2"),
-                                           ("headphones", "FM1B_HEADPHONES"), ("companion", "FM1B_COMPANION"),
+                                           ("headphones", "FM1B_HEADPHONES"),
+                                           ("speaker_mono", "FM1B_SPEAKER_MONO"), ("companion", "FM1B_COMPANION"),
                                            ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"),
                                            ("mapps", "FM1B_MAPPS"))
             if (CONF.get(key, key in OPT_ON) and os.environ.get(flag) != "0") or os.environ.get(flag) == "1"]   # (FM1B_MIRROR=1: a build with it, fm1.toml as it is; FM1B_BACKUP=0: without)
@@ -2245,6 +2249,8 @@ def opt_flags():
         flags.append("-DFM1B_BLE_SYSEX=1")          # the app's SysEx over the computer's Bluetooth link (ble_sysex.h)
     if "-DFM1B_MAPPS=1" in flags and "-DFM1B_SD=1" not in flags:
         raise SystemExit("fm1.toml mapps needs sd = true")
+    if "-DFM1B_SPEAKER_MONO=1" in flags and "-DFM1B_HEADPHONES=1" not in flags:
+        raise SystemExit("fm1.toml speaker_mono needs headphones = true")
     if CONF.get("usb_drive"):
         if not CONF.get("sd"):
             raise SystemExit("fm1.toml usb_drive needs sd = true")
